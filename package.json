@@ -1,0 +1,15 @@
+{
+  "name": "flowline-log-explorer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline message flow explorer for gateway and integration logs",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "smoke": "electron . --smoke-test"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}
