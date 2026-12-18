@@ -2,9 +2,9 @@
 
 Flowline is an offline Electron viewer for EJB gateway and integration logs. It groups messages by thread, UID and incoming request, and links the service graph, timing information, configuration and event payloads.
 
-## Start
+## Run from source
 
-Install Node.js and npm, then run these commands from this directory.
+Install Node.js 22.12.0 or later with npm, then run these commands from the project root.
 
 ```sh
 npm ci
@@ -12,6 +12,25 @@ npm start
 ```
 
 Electron may download its binary on first launch. The first view uses synthetic data marked **Sample**. Choose **Open logs** to replace it with one or more local JBoss or MCC logs. Select the file name in the top bar for the file list, unlinked counts or a return to sample data.
+
+## Build for Windows x64
+
+With Node.js 22.12.0 or later and npm installed, open **Command Prompt** in the folder containing `package.json` and run both commands.
+
+```cmd
+npm ci
+npx --yes @electron/packager@20.3.1 . Flowline --platform=win32 --arch=x64 --out=dist-electron --overwrite --ignore="[.]log$"
+```
+
+The first build downloads Electron for Windows. The command excludes `.log` files and replaces any previous build in `dist-electron\Flowline-win32-x64`.
+
+To launch the packaged app from the project root, run the following command.
+
+```cmd
+dist-electron\Flowline-win32-x64\Flowline.exe
+```
+
+To share the app, zip the entire `Flowline-win32-x64` folder. Extract it on the destination PC and double-click `Flowline.exe`. The executable needs the runtime files beside it.
 
 ## Investigate a flow
 
