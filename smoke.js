@@ -1,0 +1,129 @@
+'use strict';
+
+// Runs in the isolated renderer against the built-in sample session.
+module.exports = async function smoke() {
+  const find = selector => document.querySelector(selector);
+  const click = selector => find(selector).click();
+  const assert = (ok, message) => { if (!ok) throw new Error(message); };
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const waitFor = async selector => {
+    for (let i = 0; i < 50 && !find(selector); i++) await wait(20);
+    assert(find(selector), 'Missing element ' + selector);
+  };
+  assert(find('#open') && typeof window.logExplorer?.openLogs === 'function' &&
+    typeof window.logExplorer?.readPayload === 'function' && typeof window.logExplorer?.readLog === 'function', 'Preload API unavailable');
+  assert(find('.flow[aria-pressed=true]') && find('.service-node'), 'Sample data missing');
+  click('#raw-toggle');
+  await wait(30);
+  const log = find('.CodeMirror').CodeMirror;
+  const payment = log.getValue();
+  assert(payment.includes('PaymentAddRq') && payment.includes('PaymentAddRs') &&
+    payment.includes('ConnectionMode=ASYNC') && !payment.includes('BalanceInqRq') && !payment.includes('DebitRevRq'), 'Only the selected request');
+  assert(find('.request-start')?.textContent.includes('PaymentAddRq'), 'Current request is highlighted');
+  assert(Number(find('.request-start').dataset.line) === selected.events[0].refs[0].line, 'Original line numbers');
+  click('#find-log');
+  const logQuery = find('.find-bar input');
+  logQuery.value = 'DebitRevRq';
+  logQuery.dispatchEvent(new Event('input'));
+  await wait(160);
+  assert(find('.find-bar .muted').textContent === 'No matches', 'Search excludes other requests');
+  logQuery.value = 'RiskCheckRq';
+  logQuery.dispatchEvent(new Event('input'));
+  await wait(160);
+  assert(find('.log-match')?.textContent === 'RiskCheckRq', 'Find an internal call');
+  click('.jump-log');
+  assert(find('.request-start')?.textContent.includes('PaymentAddRq'), 'Jump back to request');
+  click('.flow:nth-child(2)');
+  await wait(30);
+  const balance = find('.CodeMirror').CodeMirror.getValue();
+  assert(balance.includes('BalanceInqRq') && balance.includes('BalanceInqRs') && !balance.includes('PaymentAddRq') &&
+    find('.find-bar').hidden && !logQuery.value, 'Switch requests and reset the search');
+  click('#raw-toggle');
+  click('.flow:first-child');
+  assert(find('.service-node'), 'Return from original log');
+  click('#bookmark');
+  click('#star-filter');
+  assert(document.querySelectorAll('.flow').length === 1, 'Bookmark filter');
+  click('#star-filter');
+  click('.panel-head > button:last-child');
+  assert(find('#expanded[open] .graph'), 'Expanded graph');
+  click('.service-node');
+  click('.call-message');
+  await wait(30);
+  assert(find('.code').textContent.includes('<soap:Envelope') && find('.code code:nth-child(3)'), 'Formatted XML');
+  click('.message-tabs button:nth-child(2)');
+  await wait(30);
+  assert(find('.code').textContent.includes('StatusCode'), 'Paired response');
+  click('#find-payload');
+  const field = find('.find-bar input');
+  field.value = 'StatusCode';
+  field.dispatchEvent(new Event('input'));
+  await wait(160);
+  assert(find('mark.current') && document.querySelectorAll('mark').length === 2, 'Payload search');
+  click('.find-bar button:nth-last-child(2)');
+  assert(find('.find-bar .muted').textContent === '2 / 2', 'Next match');
+  click('.payload-tools .segments button:last-child');
+  assert(document.querySelectorAll('.code code').length === 1, 'Raw payload');
+  find('#drawer').close();
+  click('#expanded .panel-head > button:last-child');
+  // The dialog's asynchronous close handler moves the diagram back into the detail pane.
+  await waitFor('#detail .diagram-panel');
+  click('.event-slot tbody tr:nth-child(2) .payload-link');
+  await wait(30);
+  assert(find('.client-details').textContent.includes('200Success') && find('.client-url').textContent.includes('fraudengine.example.test'), 'Internal status and client URL');
+  assert(find('.code').textContent.includes('RiskCheckRq') && find('.code code:nth-child(3)'), 'Formatted JSON');
+  find('#drawer').close();
+  click('#detail .panel-head .segments button:last-child');
+  assert(find('#detail .timing-row') && find('#detail .slowest'), 'Timeline');
+  click('.tabs button:nth-child(2)');
+  click('.setting summary');
+  assert(find('.setting[open] .details'), 'Configuration evidence');
+  click('.tabs button:nth-child(3)');
+  assert(find('tbody .link'), 'Integrations');
+  click('.tabs button:nth-child(5)');
+  assert(find('.pair .link'), 'UID links');
+  click('#filters .error');
+  click('.tabs button:nth-child(4)');
+  assert(find('.issue-card'), 'Linked issues');
+  const cards = () => [...document.querySelectorAll('#detail .issue-card')];
+  const exception = selected.issues.findIndex(i => i.kind === 'exception');
+  const assertIssue = index => {
+    const line = selected.issues[index].refs[0].line;
+    const cm = find('.CodeMirror').CodeMirror;
+    assert(find('#raw-toggle').getAttribute('aria-checked') === 'true' &&
+      cm.getOption('lineNumberFormatter')(cm.getCursor().line + 1) === line &&
+      Number(find('.issue-target')?.dataset.line) === line &&
+      document.querySelectorAll('.issue-target').length === 1, 'Jump to exact issue line ' + line);
+  };
+  cards()[exception].querySelector('.issue-source').click();
+  await waitFor('.issue-target');
+  assertIssue(exception);
+  click('.jump-log');
+  click('.issue-location');
+  assertIssue(exception);
+  click('[aria-label="Next issue"]');
+  await waitFor('.issue-target[data-line="' + selected.issues[exception + 1].refs[0].line + '"]');
+  assertIssue(exception + 1);
+  click('.back-issues');
+  assert(cards()[exception + 1].contains(document.activeElement), 'Return to current issue');
+  click('.issue-card > .link');
+  await waitFor('#drawer[open] .code');
+  assert(find('#drawer[open] .code'), 'Response inspection stays available');
+  find('#drawer').close();
+  click('.issue-card');
+  await waitFor('.issue-target');
+  assertIssue(0);
+  click('#raw-toggle');
+  assert(cards()[0].contains(document.activeElement), 'Raw toggle returns to the issue');
+  click('.panel-head > button:last-child');
+  await waitFor('#expanded[open] .timing-row');
+  click('#expanded[open] .timing-row');
+  await waitFor('#drawer[open] .view-issue');
+  click('#drawer[open] .view-issue');
+  await waitFor('.issue-target');
+  assert(!find('dialog[open]') && find('.issue-target'), 'Open a linked issue from the expanded diagram');
+  click('.flow:nth-child(2)');
+  await waitFor('.CodeMirror');
+  assert(find('.issue-bar').hidden && !find('.issue-target'), 'New request clears the issue target');
+  return true;
+};

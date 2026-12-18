@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; connect-src 'none'; form-action 'none'">
+  <title>Flowline · Log Explorer</title>
+  <link rel="stylesheet" href="node_modules/codemirror/lib/codemirror.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="app-bar">
+    <button id="menu" class="icon-btn" aria-label="Toggle flow list" data-icon="PanelLeft"></button>
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="#6854ed"/>
+        <path d="m7 13 11-6 11 6-11 6z" fill="white"/>
+        <path d="m7 18.5 3-1.7 8 4.35 8-4.35 3 1.7-11 6z" fill="#ded8ff"/>
+        <path d="m7 24 3-1.7 8 4.35 8-4.35 3 1.7-11 6z" fill="#bcb4ff"/>
+      </svg>
+      Flowline
+    </div>
+    <span class="product">Log Explorer</span>
+    <button id="source" title="Log file details" aria-label="Log file details"><i data-icon="FileText"></i><span id="filename"></span><span id="sample">Sample</span><i data-icon="ChevronDown"></i></button>
+    <div class="app-actions">
+      <span class="local"><i data-icon="ShieldCheck"></i>Local only</span>
+      <button id="theme" class="icon-btn" aria-label="Switch to dark mode" title="Switch to dark mode" data-icon="Moon"></button>
+      <button id="open" class="primary" aria-label="Open logs"><i data-icon="FolderOpen"></i><span>Open logs</span></button>
+      <input type="file" id="file-input" multiple hidden>
+    </div>
+  </header>
+  <main>
+    <aside id="rail">
+      <div class="rail-head">
+        <div class="row">
+          <h2>Flows</h2><span class="count" id="flow-count"></span>
+          <div class="spacer"></div>
+          <button id="star-filter" class="icon-btn" title="Show bookmarked flows" aria-label="Show bookmarked flows" aria-pressed="false" data-icon="Bookmark"></button>
+          <label class="icon-btn select-btn" title="Sort flows"><i data-icon="ArrowDownWideNarrow"></i>
+            <select id="sort" aria-label="Sort flows">
+              <option value="latest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="slowest">Longest duration</option>
+              <option value="fastest">Shortest duration</option>
+            </select>
+          </label>
+        </div>
+        <label class="search-box"><i data-icon="Search"></i>
+          <input id="search" type="search" placeholder="Search flows, UID, service…" aria-label="Search flows"><kbd>/</kbd>
+        </label>
+        <div id="filters" aria-label="Filter by flow state"></div>
+      </div>
+      <div id="flow-list" aria-label="Flows"></div>
+      <footer id="pagination"></footer>
+    </aside>
+    <button id="scrim" aria-label="Close flow list"></button>
+    <section id="detail" aria-label="Flow details"></section>
+  </main>
+  <dialog id="drawer" aria-labelledby="drawer-title"></dialog>
+  <dialog id="expanded" aria-label="Expanded flow diagram"></dialog>
+  <div id="notice" role="status" hidden></div>
+  <script src="node_modules/lucide/dist/umd/lucide.min.js"></script>
+  <script src="node_modules/codemirror/lib/codemirror.js"></script>
+  <script src="payloads.js"></script>
+  <script src="parser.js"></script>
+  <script src="source-log.js"></script>
+  <script src="flows.js"></script>
+  <script src="sample.js"></script>
+  <script src="ui.js"></script>
+  <script src="diagram.js"></script>
+  <script src="associations.js"></script>
+  <script src="format.js"></script>
+  <script src="inspector.js"></script>
+  <script src="log-view.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>
