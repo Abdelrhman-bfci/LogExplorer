@@ -73,7 +73,54 @@ module.exports = async function smoke() {
   assert(find('.client-details').textContent.includes('200Success') && find('.client-url').textContent.includes('fraudengine.example.test'), 'Internal status and client URL');
   assert(find('.code').textContent.includes('RiskCheckRq') && find('.code code:nth-child(3)'), 'Formatted JSON');
   find('#drawer').close();
-  click('#detail .panel-head .segments button:last-child');
+  click('#detail .panel-head .segments button:nth-child(3)');
+  await waitFor('.class-node');
+  const savedLayout = localStorage.getItem('traceLayout');
+  const horizontal = '.trace-layout button:first-child';
+  const vertical = '.trace-layout button:last-child';
+  const visibleStep = selector => {
+    const viewport = find('.trace-list').getBoundingClientRect();
+    const step = find(selector).getBoundingClientRect();
+    return step.left >= viewport.left - 1 && step.right <= viewport.right + 1 &&
+      step.top >= viewport.top - 1 && step.bottom <= viewport.bottom + 1;
+  };
+  click(horizontal);
+  const firstStep = find('.trace-row');
+  const secondStep = firstStep.nextElementSibling;
+  assert(firstStep.offsetLeft < secondStep.offsetLeft && firstStep.offsetTop === secondStep.offsetTop, 'Horizontal class sequence');
+  assert(document.querySelectorAll('.class-node').length === 6 &&
+    find('.trace-row:first-child .trace-main').textContent.includes('GatewayFacade') &&
+    find('.trace-row:last-child .trace-main').textContent.includes('GatewayFacade'), 'Class sequence includes return visits');
+  const classSearch = find('.trace-search input');
+  classSearch.value = 'FraudEngineValidationTask';
+  classSearch.dispatchEvent(new Event('input'));
+  const match = find('.trace-match');
+  click(vertical);
+  assert(secondStep.offsetTop > firstStep.offsetTop && secondStep.offsetLeft === firstStep.offsetLeft &&
+    match === find('.trace-match') && visibleStep('.trace-match'), 'Vertical layout keeps the search match');
+  click(horizontal);
+  assert(visibleStep('.trace-match') && classSearch.value === 'FraudEngineValidationTask', 'Return to horizontal at the same match');
+  click('.trace-match .trace-tag.output');
+  assert(find('.class-inspector .code').textContent.includes('RiskCheckRq'), 'Class output');
+  click('.class-inspector .message-tabs button:first-child');
+  assert(find('.class-inspector .code').textContent.includes('RiskCheckRs'), 'Class input');
+  click('.class-inspector .message-tabs button:nth-child(3)');
+  assert(find('.step-settings').textContent.includes('ConnectionMode'), 'Class configuration');
+  const settingLine = find('.step-setting .link').textContent.split(' ').at(-1);
+  click('.step-setting .link');
+  assert(find('.step-target').dataset.line === settingLine && find('.step-target').textContent.includes('ConnectionMode'), 'Original setting line');
+  click('[aria-label="Next step"]');
+  assert(find('#drawer-title').textContent.includes('Wallet') && find('.class-inspector .code').textContent.includes('DebitAddRs'), 'Next class and XML input');
+  find('#drawer').close();
+  click('[aria-label="Go to last step"]');
+  assert(visibleStep('.trace-row:last-child') && find('.trace-list').scrollLeft > 0, 'Jump to final class');
+  click(vertical);
+  assert(visibleStep('.trace-row:last-child') && find('.trace-active').textContent.includes('Wallet'), 'Retain selection and last step');
+  click('[aria-label="Go to entry"]');
+  assert(visibleStep('.trace-row:first-child'), 'Return to entry');
+  if (savedLayout == null) localStorage.removeItem('traceLayout');
+  else localStorage.setItem('traceLayout', savedLayout);
+  click('#detail .panel-head .segments button:nth-child(2)');
   assert(find('#detail .timing-row') && find('#detail .slowest'), 'Timeline');
   click('.tabs button:nth-child(2)');
   click('.setting summary');

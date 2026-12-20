@@ -65,7 +65,7 @@ function sampleSession() {
         description: payment ? 'execute FraudEngine Configuration' : 'Gateway configuration' }, 4);
     }
     for (const [key, value] of [['Channel code', 'MOBILE'], ['Bank account type code', 'SDA'], ['BTC (source retrieval)', '5859']]) {
-      emit({ kind: 'config', category: 'Observed context', name: key, value, inferred: true, request: id }, 6);
+      emit({ kind: 'config', category: 'Observed context', name: key, value, inferred: true, request: id }, 2);
     }
   }
   // Build the sample source in file order so the log view and evidence
@@ -73,26 +73,33 @@ function sampleSession() {
   const lines = [];
   for (const e of events.sort((a, b) => a.time - b.time)) {
     const stamp = '[12/17/26 ' + time(e.time) + ' GMT' + new Date(e.time).toTimeString().slice(12, 17) + '] ';
-    const head = stamp + e.thread + '  Gateway ';
+    const component = e.kind === 'config' ? e.component : e.service;
+    const name = ({
+      'Fraud Engine': 'FraudEngineValidationTask', FraudEngine: 'FraudEngineValidationTask',
+      Wallet: 'WalletWebServiceClientConnector', Switch: 'SwitchWebServiceClientConnector',
+      Gateway: 'GatewayFacade'
+    })[component] || 'RequestValidationTask';
+    const method = name.endsWith('Task') ? 'execute' : name.endsWith('Connector') ? 'sendMessage' : 'process';
+    const head = level => stamp + e.thread + '  ' + name + ' ' + level + ' ' + name + ' ' + method + ' ';
     e.line = lines.length + 1;
     if (e.kind === 'config') {
-      lines.push(head + 'FINE ' + (e.description || e.category) + ' ' + e.name + '=' + e.value);
+      lines.push(head('FINE') + (e.description || e.category) + ' ' + e.name + '=' + e.value);
     } else if (e.kind === 'exception') {
-      lines.push(head + 'SEVERE ' + e.code + ' Exception UID: ' + e.exceptionId);
+      lines.push(head('SEVERE') + e.code + ' Exception UID: ' + e.exceptionId);
     } else {
       const request = e.kind === 'request';
       const direction = e.caller === 'Client' ? (request ? 'received by' : 'sent by') : (request ? 'sent to' : 'received from');
       if (e.clientUrl) {
         e.urlLine = lines.length + 1;
-        lines.push(head + 'FINE Message sent to ' + e.service + ' URL: ' + e.clientUrl);
+        lines.push(head('FINE') + 'Message sent to ' + e.service + ' URL: ' + e.clientUrl);
       }
-      lines.push(head + 'INFO', 'Message ' + direction + ' ' + e.service + ':');
+      lines.push(head('INFO'), 'Message ' + direction + ' ' + e.service + ':');
       e.routeLine = lines.length;
       e.line = lines.length + 1;
       lines.push((request ? 'Request' : 'Response') + ' Message Business Info: Msg Code: ' + e.code +
         ', Request UID: ' + e.request + ', Async UID: ' + e.async + (request ? '' : ', Status code: (' + e.status + ') ' + e.statusMessage));
       e.payload.line = lines.length + 1;
-      lines.push(head + 'FINE Payload: ' + e.payload.raw);
+      lines.push(head('FINE') + 'Payload: ' + e.payload.raw);
     }
   }
   const flows = groupEvents(events);

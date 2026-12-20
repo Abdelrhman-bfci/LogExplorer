@@ -5,7 +5,8 @@ const jboss = /^\[(\d{1,2})\/(\d{1,2})\/(\d{2,4}) (\d{1,2}):(\d\d):(\d\d)[:.](\d
 const mcc = /^(\d\d?)-([A-Za-z]{3})-(\d{4}) (\d\d):(\d\d):(\d\d)\.(\d{3}) (\w+)\s+\[([^\]]+)\]\s+([\w-]+)/;
 const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const business = /\b(Request|Response) Message Business Info:.*?\bMsg Code:\s*([\w.-]{1,96})/i;
-const direction = /(?:^|\s(?:INFO|FINE|DEBUG|TRACE|WARN)\s+)(?:Message|Response|Request) (received by|sent by|sent to|received from) ([a-z][a-z0-9 ._-]{0,95})[.:\s]*$/i;
+// A JBoss marker may share its line with the logging class and method.
+const direction = /(?:^|\s(?:INFO|FINE|DEBUG|TRACE|WARN)\s+(?:[\w.$]+\s+[\w$]+(?:\(\))?\s+)?)(?:Message|Response|Request) (received by|sent by|sent to|received from) ([a-z][a-z0-9 ._-]{0,95})[.:\s]*$/i;
 const exception = /^(?:Caused by:\s*|Suppressed:\s*)?(?:[\w$]+\.)*([\w$]{1,100}(?:Exception|Error|Fault))\b/;
 
 const contextFields = [
@@ -81,6 +82,24 @@ function extractXml(record, text, line) {
 
 function newRecord(line, time, thread, level, mccId) {
   return { line, time, thread, level, mccId, causes: [], ids: {} };
+}
+
+// Both the event index and the on-demand class trace use these same record boundaries.
+function logHeader(text) {
+  const header = text[0] === '[' && jboss.exec(text);
+  if (header) {
+    const message = text.slice(header[0].length).trim();
+    const level = /\s(SEVERE|ERROR|FATAL|E)\s/.exec(message.slice(0, 150))?.[1];
+    return { time: timestamp(...header.slice(1, 9)), thread: header[9], level, message };
+  }
+  const component = /^\d\d?-/.test(text) && mcc.exec(text);
+  if (!component) return null;
+  const [, day, month, year, h, m, s, ms, level, thread, id] = component;
+  return {
+    time: timestamp(months.indexOf(month) + 1, day, year, h, m, s, ms), thread,
+    level: /^(ERROR|FATAL)$/.test(level) ? level : null, mccId: uid(id),
+    message: text.slice(component[0].length).trim()
+  };
 }
 
 function createParser(emit, stats, onRecord) {
@@ -244,27 +263,18 @@ function createParser(emit, stats, onRecord) {
       if (record?.body && !record.body.done && !/^#{3,}/.test(text)) bodyReader.captureBody(record, raw, line);
       return;
     }
-    const header = text[0] === '[' && jboss.exec(text);
-    const component = /^\d\d?-/.test(text) && mcc.exec(text);
-    if (header || component) {
+    const header = logHeader(text);
+    if (header) {
       flush();
       lastRoute = null;
-      if (header) {
-        const level = /\s(SEVERE|ERROR|FATAL|E)\s/.exec(text.slice(header[0].length, header[0].length + 150))?.[1];
-        record = begin(line, timestamp(...header.slice(1, 9)), header[9], level);
-        text = text.slice(header[0].length).trim();
-      } else {
-        const [, day, month, year, h, m, s, ms, level, thread, id] = component;
-        record = begin(line, timestamp(months.indexOf(month) + 1, day, year, h, m, s, ms),
-          thread, /^(ERROR|FATAL)$/.test(level) ? level : null, uid(id));
-        text = text.slice(component[0].length).trim();
-      }
+      record = begin(line, header.time, header.thread, header.level, header.mccId);
+      text = header.message;
     }
     // Keep the body separate from configuration, error and routing patterns.
     const inBody = record?.body && !record.body.done;
     const info = inBody ? null : business.exec(text);
     if (record && !info && (inBody || !text.startsWith('at '))) {
-      bodyReader.captureBody(record, header || component ? text : raw, line);
+      bodyReader.captureBody(record, header ? text : raw, line);
       if (inBody || record.body?.line === line) {
         if (record.mccId) return;
         text = inBody ? '' : record.body.prefix;
@@ -331,4 +341,4 @@ function createParser(emit, stats, onRecord) {
   return { consume, finish: flush };
 }
 
-if (typeof module !== 'undefined') module.exports = { createParser };
+if (typeof module !== 'undefined') module.exports = { createParser, logHeader };

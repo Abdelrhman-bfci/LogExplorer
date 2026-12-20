@@ -25,8 +25,9 @@ function createLogView(session) {
   const wrap = pressed(iconButton('Wrap lines', 'WrapText', () => {
     const value = !editor.getOption('lineWrapping');
     editor.setOption('lineWrapping', value);
+    localStorage.setItem('wrapLogs', String(value));
     pressed(wrap, value);
-  }), false);
+  }), localStorage.getItem('wrapLogs') === 'true');
   const copy = copyButton(() => original, 'Copy original lines in this view', true, 'Copy log');
   const search = createLogSearch(() => editor);
   const toolbar = box('log-toolbar', icon('FileText'), label, source, count, box('spacer'), jump, search.trigger, wrap, copy);
@@ -117,10 +118,7 @@ function createLogView(session) {
       // CodeMirror indexes the filtered rows. The gutter and evidence links
       // refer to physical lines, which may skip many intervening workers.
       const ranges = current?.logRanges.find(item => item.source === file)?.ranges || [];
-      numbers = [];
-      for (const range of ranges) {
-        for (let n = range.line; n <= range.last; n++) numbers.push(n);
-      }
+      numbers = sourceLineNumbers(ranges);
       const lineNumber = n => numbers[n - 1] ?? n;
       const eventLines = new Set();
       let first;

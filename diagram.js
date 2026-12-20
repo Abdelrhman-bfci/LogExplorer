@@ -112,7 +112,8 @@ function timelineView(flow) {
   return el;
 }
 
-let diagramMode = 'graph';
+const preferredDiagram = globalThis.window?.localStorage.getItem('diagramMode');
+let diagramMode = ['timeline', 'classes'].includes(preferredDiagram) ? preferredDiagram : 'graph';
 let releaseDiagram;
 function addFlowDiagram(flow, area) {
   const panel = box('panel diagram-panel');
@@ -120,6 +121,8 @@ function addFlowDiagram(flow, area) {
   const info = iconButton('How to read the flow', 'Info', () => {
     const content = openDrawer('Reading a flow', 'Evidence from your logs', 'Workflow');
     content.append(make('p', 'Arrows connect logged callers to services. Branches show separate requests in first-seen order. They do not establish concurrency or causality. Select a service to inspect the call.'),
+      make('p', 'Flow details follows the classes logged on this request’s thread in source order. Each step groups consecutive records from the same class. A named task or decision starts a new step. Select a step to inspect its input, output, settings and source lines.'),
+      make('p', 'Input includes received messages. Output includes sent messages. The sequence shows what was logged. Unlogged method calls and values are unknown.'),
       make('p', 'Times show the interval from a request to its last response. The timeline includes time spent waiting on downstream services.'),
       make('p', 'Success indicates complete calls with a business status of 200 and no linked issue. A partial call lacks a request, a response or a status. A logged exception or another response code marks an error.'),
       make('p', 'An inferred link uses an active request on the same thread within 60 seconds. Check the source lines before relying on it.'));
@@ -139,16 +142,24 @@ function addFlowDiagram(flow, area) {
       expand.focus();
     };
   });
-  const modes = selectBox([['graph', 'Graph', 'Workflow'], ['timeline', 'Timeline', 'ChartNoAxesGantt']], diagramMode, mode => {
+  const modes = selectBox([['graph', 'Graph', 'Workflow'], ['timeline', 'Timeline', 'ChartNoAxesGantt'],
+    ['classes', 'Flow details', 'ListTree']], diagramMode, mode => {
     diagramMode = mode;
+    localStorage.setItem('diagramMode', mode);
     paint();
   });
   const head = box('panel-head', make('h2', 'Flow diagram'), info, box('spacer'), modes, expand);
   const canvas = box('canvas');
   function paint() {
     releaseDiagram?.();
+    releaseDiagram = null;
+    canvas.classList.toggle('class-canvas', diagramMode === 'classes');
     canvas.classList.toggle('dots', diagramMode === 'graph');
-    if (!flow.integrations.length) {
+    if (diagramMode === 'classes') {
+      const trace = classFlowView(flow, session);
+      releaseDiagram = trace.disconnect;
+      canvas.replaceChildren(trace.element);
+    } else if (!flow.integrations.length) {
       canvas.replaceChildren(empty('No calls recorded', 'See Issues for linked exceptions.', 'Workflow'));
     } else if (diagramMode === 'graph') {
       const graph = graphView(flow);

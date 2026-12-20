@@ -102,6 +102,14 @@ function createLogReader(blobs, sources, offsets, requests) {
   };
 }
 
+function sourceLineNumbers(ranges) {
+  const numbers = [];
+  for (const { line, last } of ranges) {
+    for (let n = line; n <= last; n++) numbers.push(n);
+  }
+  return numbers;
+}
+
 async function analyzeSources(blobs, sources) {
   const group = typeof module !== 'undefined' ? require('./flows').groupEvents : groupEvents;
   const store = typeof module !== 'undefined' ? require('./payloads').indexBodies : indexBodies;
@@ -117,4 +125,4 @@ async function analyzeSources(blobs, sources) {
   return { bodies, readLog, data: { flows, stats, files: sources } };
 }
 
-if (typeof module !== 'undefined') module.exports = { analyzeSources, indexLog };
+if (typeof module !== 'undefined') module.exports = { analyzeSources, indexLog, sourceLineNumbers };

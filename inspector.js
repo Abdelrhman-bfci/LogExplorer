@@ -54,7 +54,7 @@ function eventDetails(e) {
 
 function codeLines(text, format) {
   const pre = make('pre', null, 'code');
-  if (text.length > 400000) {
+  if (format === 'Text' || text.length > 400000) {
     pre.textContent = text;
     return pre;
   }
@@ -174,9 +174,14 @@ async function showPayload(e, host) {
     return;
   }
   if (!host.isConnected) return;
+  showDocument(raw, format, host);
+}
+
+function showDocument(raw, format, host) {
   let pretty;
   try {
-    pretty = format === 'JSON' ? prettyJson(raw) : prettyXml(raw);
+    if (format === 'JSON') pretty = prettyJson(raw);
+    if (format === 'XML') pretty = prettyXml(raw);
   } catch {
     host.append(make('p', 'This body could not be formatted. Showing the original text.', 'warning'));
   }
@@ -187,8 +192,12 @@ async function showPayload(e, host) {
     value = mode === 'raw' ? raw : pretty;
     paint();
   }));
-  const wrap = iconButton('Wrap lines', 'WrapText', () => pressed(wrap, pane.classList.toggle('wrap')));
-  pressed(wrap, false);
+  const wrap = iconButton('Wrap lines', 'WrapText', () => {
+    const enabled = pane.classList.toggle('wrap');
+    pressed(wrap, enabled);
+    localStorage.setItem('wrapPayloads', String(enabled));
+  });
+  pressed(wrap, pane.classList.toggle('wrap', localStorage.getItem('wrapPayloads') === 'true'));
   const find = textSearch(pane, 'payload');
   toolbar.append(box('spacer'), find.trigger, wrap, copyButton(() => value, 'Copy displayed payload', true));
   function paint() {
@@ -246,9 +255,9 @@ function inspectCall(flow, call) {
   }
   content.append(make('h3', 'Linked issues'));
   if (!issues.length) content.append(make('p', 'No issue linked to this request.', 'muted'));
-  for (const issue of issues) content.append(issueInfo(issue));
+  for (const issue of issues) content.append(issueInfo(issue, flow));
 }
-function issueInfo(e) {
+function issueInfo(e, flow) {
   const heading = box('row', icon('CircleAlert'), make('strong', e.code), make('span', time(e.time), 'mono'));
   const sources = box('issue-sources');
   const open = () => openIssueLog(e, e.refs[0]);
@@ -264,6 +273,7 @@ function issueInfo(e) {
       sources.append(link);
     }
   }
+  if (window.logExplorer?.issueFix) heading.append(issueFixButton(e, flow));
   const card = box('issue-card', heading,
     detailsGrid([['Service', e.service], ['Link', e.inferred ? 'Inferred from same thread' : 'Explicit UID'], ['Request UID', e.request],
       ...(e.kind === 'response' ? [['Business status', statusCode(e.status)], ['Status message', e.statusMessage]] : [['Exception UID', e.exceptionId], ['Site', e.site], ['HTTP', e.http], ['Causes', e.causes?.join(' → ')]]),

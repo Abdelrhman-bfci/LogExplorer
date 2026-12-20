@@ -27,7 +27,8 @@ function setSession(result) {
   byId('filename').textContent = result.files.length > 1 ? result.files.length + ' log files' : result.files[0];
   bookmarks.clear();
   selected = null;
-  sort.value = 'latest';
+  const preferred = localStorage.getItem('flowSort');
+  sort.value = ['latest', 'oldest', 'slowest', 'fastest'].includes(preferred) ? preferred : 'latest';
   activeTab = 'Events';
   rawMode = false;
   resetFilters();
@@ -164,7 +165,7 @@ function addIntegrations(flow, area) {
 function addIssues(flow, area) {
   if (!flow.issues.length) return area.append(empty('No linked issues', 'No exceptions or unsuccessful responses were linked to this flow.', 'CircleCheck'));
   for (const issue of flow.issues) {
-    const item = issueInfo(issue);
+    const item = issueInfo(issue, flow);
     if (issue.kind === 'response') item.append(button('Inspect response', () => inspectEvent(flow, issue), 'link', 'CodeXml'));
     area.append(item);
   }
@@ -246,7 +247,10 @@ for (const [state, name] of Object.entries({ all: 'All', ...stateNames })) {
   byId('filters').append(el);
 }
 search.oninput = () => filterFlows();
-sort.onchange = () => filterFlows();
+sort.onchange = () => {
+  localStorage.setItem('flowSort', sort.value);
+  filterFlows();
+};
 starFilter.onclick = () => {
   pressed(starFilter, !onlyStars());
   filterFlows();
@@ -257,7 +261,8 @@ byId('source').onclick = () => {
   const content = openDrawer('Log files', session.sample ? 'Synthetic sample data' : 'Loaded locally', 'Files');
   for (const file of session.files) content.append(box('filename', icon('FileText'), file));
   content.append(detailsGrid([['Flows', flows.length], ['Unlinked exceptions', session.stats.unlinked || 0], ['Unlinked settings', session.stats.unlinkedConfig || 0]]));
-  content.append(make('p', 'Log data stays on this device. Open another file to replace this session. Payloads may include sensitive values. Check them before copying.'));
+  content.append(make('p', 'Logs are parsed locally. Solving an issue shares the context you approve and selected source code with Cursor. Check for sensitive values before sharing or copying.'));
+  if (window.logExplorer?.logHistory) content.append(button('Recent logs', showLogHistory, 'text-btn', 'History'));
   if (!session.sample) content.append(button('Show sample data', () => {
     byId('drawer').close();
     window.logExplorer?.clearLogs();
@@ -276,9 +281,10 @@ byId('theme').onclick = () => {
   theme(document.documentElement.dataset.theme !== 'dark');
   localStorage.setItem('theme', document.documentElement.dataset.theme);
 };
-async function openLogs(load) {
+async function openLogs(load, panel) {
   const open = byId('open');
-  open.disabled = true;
+  if (open.disabled) return;
+  open.disabled = byId('history').disabled = byId('source').disabled = true;
   notice('Reading logs locally…', true);
   try {
     const result = await load();
@@ -287,11 +293,15 @@ async function openLogs(load) {
       closeRail();
       setSession(result);
     }
-    byId('notice').hidden = true;
+    if (result?.historyWarning) notice(result.historyWarning);
+    else byId('notice').hidden = true;
   } catch (error) {
-    notice('Could not open logs. ' + error.message);
+    if (panel?.isConnected && byId('drawer').open) {
+      byId('notice').hidden = true;
+      panel.textContent = error.message;
+    } else notice('Could not open logs. ' + error.message);
   } finally {
-    open.disabled = false;
+    open.disabled = byId('history').disabled = byId('source').disabled = false;
   }
 }
 byId('open').onclick = () => {
@@ -337,3 +347,8 @@ document.addEventListener('keydown', e => {
   }
 });
 setSession(sampleSession());
+if (window.logExplorer?.logHistory) {
+  byId('history').hidden = false;
+  byId('history').onclick = showLogHistory;
+  openLogs(() => window.logExplorer.reopenLogs('startup'));
+}
