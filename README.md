@@ -61,6 +61,17 @@ To share the app, zip the entire `Flowline-win32-x64` folder. Extract it on the 
 | `Enter` / `Shift Enter` | Next or previous search result |
 | `Esc` | Close search or the active inspector |
 
+## Compare response times
+
+Select **Dashboard** in the top bar to chart the average response time of the loaded logs. Select **Dashboard** again, **Back to flows** or press `Esc` to return to the flow list.
+
+- A call is timed from its first request message to its last response on the same request UID. A call without a recorded response has no interval, so it is left out of the averages; the panel footer states how many calls and requests were excluded.
+- Inbound requests are grouped by the message code the gateway logs, because the log records no path for them. Downstream calls are grouped by the path of the client URL logged before the call. Use **Requests** and **Endpoints** to chart one kind at a time.
+- Rows are sorted slowest first. Each row shows its average and the number of measured calls (`n=`). The table below adds the median, the slowest single call and the count of non-200 business statuses. A group averaged over fewer than three calls is marked, because a small sample is not yet a trend.
+- Times are shown in milliseconds below one second, in seconds below one minute, and in minutes beyond that.
+- Select a row to return to the flow list with that request code or URL path as the search.
+- The dashboard summarizes the session that is loaded. Opening another log rebuilds it.
+
 ## Solve an issue with Cursor
 
 1. Install Git on PATH and open a trusted project in Git. Check out the base branch you want. Commit or stash local changes, including untracked files. Set your Git author identity and authenticate with your remote if you intend to push.
@@ -104,7 +115,7 @@ npm run smoke:fixes
 npm run smoke:history
 ```
 
-The Node tests cover parsing, thread and request boundaries, original source lines, message matching and JSON formatting. The Electron smoke test exercises the sample session, graph, inspector, XML and JSON views, payload search, timing, filters and detail tabs.
+The Node tests cover parsing, thread and request boundaries, original source lines, message matching, JSON formatting and response time averages. The Electron smoke test exercises the sample session, graph, inspector, XML and JSON views, payload search, timing, filters, detail tabs and the response time dashboard.
 
 The issue tests require Git. They use synthetic evidence, a simulated Cursor response and disposable local Git repositories, including a local bare remote. They do not call Cursor or push to a hosted remote.
 

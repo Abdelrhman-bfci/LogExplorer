@@ -13,6 +13,29 @@ const readBody = id => session.bodies ? session.bodies.get(id) : window.logExplo
 const onlyStars = () => starFilter.getAttribute('aria-pressed') === 'true';
 const mobile = matchMedia('(max-width: 960px)');
 const closeRail = () => document.body.classList.remove('show-list');
+const dashboardView = byId('dashboard-view');
+let dashboardOpen = false, dashFilter = 'all';
+
+// The dashboard summarizes the loaded session. It never re-reads a log file.
+function renderDash() {
+  renderDashboard(dashboardView, requestMetrics(flows), {
+    filter: dashFilter,
+    onFilter: key => { dashFilter = key; renderDash(); },
+    onOpen: term => { setDashboard(false); search.value = term; filterFlows(); },
+    onClose: () => setDashboard(false),
+    onOpenLogs: () => byId('open').click()
+  });
+}
+function setDashboard(open) {
+  dashboardOpen = open;
+  document.body.classList.toggle('dashboard', open);
+  dashboardView.hidden = !open;
+  pressed(byId('dashboard'), open);
+  if (!open) return byId('dashboard').focus({ preventScroll: true });
+  renderDash();
+  dashboardView.scrollTop = 0;
+  dashboardView.focus({ preventScroll: true });
+}
 
 function setSession(result) {
   releaseLogView();
@@ -32,6 +55,7 @@ function setSession(result) {
   activeTab = 'Events';
   rawMode = false;
   resetFilters();
+  if (dashboardOpen) renderDash();
 }
 function resetFilters() {
   search.value = '';
@@ -255,6 +279,7 @@ starFilter.onclick = () => {
   pressed(starFilter, !onlyStars());
   filterFlows();
 };
+byId('dashboard').onclick = () => setDashboard(!dashboardOpen);
 byId('menu').onclick = () => document.body.classList.toggle('show-list');
 byId('scrim').onclick = closeRail;
 byId('source').onclick = () => {
@@ -334,14 +359,16 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     return byId('open').click();
   }
+  if (e.key === 'Escape' && dashboardOpen) return setDashboard(false);
   if (e.key === 'Escape') closeRail();
   if (e.target.closest('input,select') || e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.key === '/') {
     e.preventDefault();
+    if (dashboardOpen) setDashboard(false);
     if (mobile.matches) document.body.classList.add('show-list');
     search.focus();
   }
-  if (!e.target.closest('.log-lines') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+  if (!dashboardOpen && !e.target.closest('.log-lines') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
     e.preventDefault();
     choose(matches.indexOf(selected) + (e.key === 'ArrowDown' ? 1 : -1));
   }

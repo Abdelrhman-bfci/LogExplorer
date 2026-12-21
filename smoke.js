@@ -172,5 +172,32 @@ module.exports = async function smoke() {
   click('.flow:nth-child(2)');
   await waitFor('.CodeMirror');
   assert(find('.issue-bar').hidden && !find('.issue-target'), 'New request clears the issue target');
+  // Response time dashboard
+  const metrics = requestMetrics(flows);
+  click('#dashboard');
+  await wait(30);
+  assert(document.body.classList.contains('dashboard') && find('#dashboard[aria-pressed=true]') && find('#dashboard-view .dash-row'), 'Dashboard opens');
+  const chartRows = () => [...document.querySelectorAll('#dashboard-view .dash-row')];
+  assert(chartRows().length === metrics.rows.length && metrics.rows.length > 1, 'Every measured group is charted');
+  assert(chartRows()[0].querySelector('.dash-name strong').textContent === metrics.rows[0].label &&
+    chartRows()[0].querySelector('.dash-value').textContent === formatLatency(metrics.rows[0].average), 'Slowest average first');
+  assert(chartRows().every(row => /^n=\d+$/.test(row.querySelector('.count').textContent)), 'Each row carries its sample count');
+  click('.dash-actions .segments button:nth-child(3)');
+  assert(chartRows().length === metrics.rows.filter(row => row.kind === 'endpoint').length &&
+    chartRows().every(row => row.querySelector('.dash-kind').classList.contains('is-endpoint')), 'Endpoint filter');
+  click('.dash-actions .segments button:nth-child(2)');
+  const requestLabel = chartRows()[0].querySelector('.dash-name strong').textContent;
+  chartRows()[0].click();
+  assert(!document.body.classList.contains('dashboard') && search.value === requestLabel && matches.length, 'Open a request in the flow list');
+  search.value = '';
+  search.dispatchEvent(new Event('input'));
+  renderDashboard(find('#dashboard-view'), requestMetrics([]), {
+    filter: 'all', onFilter() {}, onOpen() {}, onClose() {}, onOpenLogs() {}
+  });
+  assert(find('#dashboard-view .empty strong') && !find('#dashboard-view .dash-row'), 'Empty dashboard');
+  const single = requestMetrics([{ integrations: [{ caller: 'Client', service: 'Gateway', code: 'OnlyRq', duration: 120, status: '200', messages: [{ kind: 'request', code: 'OnlyRq' }] }] }]);
+  renderDashboard(find('#dashboard-view'), single, { filter: 'all', onFilter() {}, onOpen() {}, onClose() {}, onOpenLogs() {} });
+  assert(document.querySelectorAll('#dashboard-view .dash-row').length === 1 &&
+    find('#dashboard-view .dash-value').textContent === '120 ms', 'Single request chart');
   return true;
 };

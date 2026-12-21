@@ -25,6 +25,7 @@
     <button id="source" title="Log file details" aria-label="Log file details"><i data-icon="FileText"></i><span id="filename"></span><span id="sample">Sample</span><i data-icon="ChevronDown"></i></button>
     <div class="app-actions">
       <span class="local"><i data-icon="ShieldCheck"></i>Local analysis</span>
+      <button id="dashboard" class="text-btn" title="Response time dashboard" aria-label="Response time dashboard" aria-pressed="false"><i data-icon="ChartNoAxesColumn"></i><span>Dashboard</span></button>
       <button id="history" class="text-btn" title="Recent logs" aria-label="Log history" hidden><i data-icon="History"></i><span>History</span></button>
       <button id="cursor-settings" class="text-btn" title="Cursor settings" aria-label="Cursor settings"><i data-icon="Settings2"></i><span>Cursor</span></button>
       <button id="theme" class="icon-btn" aria-label="Switch to dark mode" title="Switch to dark mode" data-icon="Moon"></button>
@@ -58,6 +59,7 @@
     </aside>
     <button id="scrim" aria-label="Close flow list"></button>
     <section id="detail" aria-label="Flow details"></section>
+    <section id="dashboard-view" aria-label="Response time dashboard" tabindex="-1" hidden></section>
   </main>
   <dialog id="drawer" aria-labelledby="drawer-title"></dialog>
   <dialog id="expanded" aria-label="Expanded flow diagram"></dialog>
@@ -75,10 +77,12 @@
   <script src="class-view.js"></script>
   <script src="associations.js"></script>
   <script src="format.js"></script>
+  <script src="metrics.js"></script>
   <script src="inspector.js"></script>
   <script src="log-view.js"></script>
   <script src="fix-view.js"></script>
   <script src="history-view.js"></script>
+  <script src="dashboard-view.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>
