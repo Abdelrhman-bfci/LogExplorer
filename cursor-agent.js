@@ -1,6 +1,15 @@
 'use strict';
 const { isUtf8 } = require('node:buffer');
 
+function loadCursorSdk() {
+  try {
+    return require('@cursor/sdk');
+  } catch {
+    // Module errors include the complete require stack and local user paths.
+    throw new Error('Flowline could not load the Cursor SDK. Reinstall the latest Flowline build with all its files.');
+  }
+}
+
 function cursorError(error) {
   // No SDK response bodies, requests or authentication headers in renderer errors.
   const details = [error?.code, error?.message, error?.name].join(' ');
@@ -11,8 +20,8 @@ function cursorError(error) {
 }
 
 async function listModels(apiKey) {
+  const { Cursor } = loadCursorSdk();
   try {
-    const { Cursor } = require('@cursor/sdk');
     const models = await Cursor.models.list({ apiKey });
     return models.map(m => m.id);
   } catch (error) {
@@ -20,7 +29,7 @@ async function listModels(apiKey) {
   }
 }
 
-async function solveWithCursor({ apiKey, model, context, original, temp, signal }, sdk = require('@cursor/sdk')) {
+async function solveWithCursor({ apiKey, model, context, original, temp, signal }, sdk = loadCursorSdk()) {
   const { Agent, JsonlLocalAgentStore, tempFs } = sdk;
   const tree = tempFs(Object.fromEntries(Array.from(original, ([name, text]) => ['/repo/' + name, text])));
   const prompt = [

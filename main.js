@@ -103,6 +103,17 @@ if (smoke) {
     const timer = setTimeout(() => { console.error('Smoke test timed out'); app.exit(1); }, 10000);
     win.webContents.once('did-finish-load', async () => {
       try {
+        // Packaging can prune SDK peers that are present in development.
+        // Check the actual app modules without creating an agent or using a key.
+        const { createRequire } = require('node:module');
+        const sdk = require('@cursor/sdk');
+        const zod = createRequire(require.resolve('@cursor/sdk')).resolve('zod/v4');
+        if (!zod.startsWith(path.join(__dirname, 'node_modules') + path.sep)) {
+          throw new Error('Cursor resolved Zod outside Flowline. Check the production dependencies.');
+        }
+        const tree = sdk.tempFs({ '/repo/check.txt': 'ready' });
+        if (typeof sdk.Agent.create !== 'function' || typeof sdk.Cursor.models.list !== 'function' ||
+            String(await tree.read('/repo/check.txt')) !== 'ready') throw new Error('Cursor SDK check failed.');
         await win.webContents.executeJavaScript('(' + require('./smoke').toString() + ')()');
         clearTimeout(timer);
         console.log('Smoke test passed');

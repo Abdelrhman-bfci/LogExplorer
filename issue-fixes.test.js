@@ -125,6 +125,27 @@ test('cancelling a pending solve or receiving advice alone leaves no committable
   await assert.rejects(commit(), /Review/);
 });
 
+test('Cursor SDK loads with a direct production dependency on Zod', () => {
+  const { dependencies } = require('./package.json');
+  assert.ok(dependencies.zod, 'Electron packaging can prune peer-only dependencies');
+  const sdkRequire = require('node:module').createRequire(require.resolve('@cursor/sdk'));
+  assert.equal(typeof sdkRequire('zod/v4').object, 'function');
+});
+
+test('missing Cursor dependencies give installation guidance without exposing the require stack', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'flowline-incomplete-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const sdk = path.join(dir, 'node_modules', '@cursor', 'sdk');
+  await fs.mkdir(sdk, { recursive: true });
+  await fs.writeFile(path.join(sdk, 'index.js'), "require('missing-flowline-dependency/v4');");
+  const agent = path.join(dir, 'cursor-agent.js');
+  await fs.copyFile(require.resolve('./cursor-agent'), agent);
+  const broken = require(agent);
+  const installationError = e => /Reinstall/.test(e.message) && !/Require stack|missing-flowline|flowline-incomplete/.test(e.message);
+  await assert.rejects(broken.listModels('unused'), installationError);
+  await assert.rejects(broken.solveWithCursor({}), installationError);
+});
+
 test('Cursor gets only virtual files and file tools, never a host shell or raw error details', async t => {
   const { tempFs, JsonlLocalAgentStore } = require('@cursor/sdk');
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'flowline-sdk-'));

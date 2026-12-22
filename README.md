@@ -24,6 +24,13 @@ npx --yes @electron/packager@20.3.1 . Flowline --platform=win32 --arch=x64 --out
 
 The first build downloads Electron for Windows. The command excludes `.log` files and replaces any previous build in `dist-electron\Flowline-win32-x64`.
 
+Before sharing a build, run the packaged smoke test in Command Prompt. It loads Cursor and Zod from the app, checks the SDK's virtual filesystem and exercises the sample UI offline. A successful run returns exit code `0`.
+
+```cmd
+start "" /wait "dist-electron\Flowline-win32-x64\Flowline.exe" --smoke-test
+echo %ERRORLEVEL%
+```
+
 To launch the packaged app from the project root, run the following command.
 
 ```cmd
@@ -102,6 +109,8 @@ Open **Dashboard** to compare inbound Client and MCC requests in the loaded logs
 - Choose **Back to flows**, select **Dashboard** again or press `Esc` to return to the flow list.
 
 ## Solve an issue with Cursor
+
+If an older Windows build reports `Cannot find module 'zod/v4'`, close Flowline and install or extract the complete updated build. When building from source, run `npm ci` and rebuild with the updated package files. Zod must stay in `dependencies` so Electron includes it when pruning the app.
 
 1. Install Git on PATH and open a trusted project in Git. Check out the base branch you want. Commit or stash local changes, including untracked files. Set your Git author identity and authenticate with your remote if you intend to push.
 2. Open **Cursor** in the top bar. Select **Choose folder**, pick your EJB repository, then choose a push remote or **Local commits only**. Confirm the folder, branch and commit shown.
