@@ -2,6 +2,19 @@
 
 Flowline is an Electron viewer for EJB gateway and integration logs. Log exploration runs offline. An optional Cursor integration can propose code changes for a selected issue. It groups messages by thread, UID and incoming request, and links the service graph, timing information, configuration and event payloads.
 
+## Documentation
+
+This README covers install, every view and the Cursor workflow. The `docs/` folder has the reference material:
+
+| Document | Contents |
+| --- | --- |
+| [docs/usage.md](docs/usage.md) | A walkthrough of the main tasks |
+| [docs/log-formats.md](docs/log-formats.md) | The log shapes that are recognized, and how IDs, payloads, configuration and trace context are matched |
+| [docs/architecture.md](docs/architecture.md) | Process boundaries, module map, data flow and the files the app writes |
+| [docs/cursor.md](docs/cursor.md) | Cursor requirements, what is sent, limits and Git safety |
+| [docs/building.md](docs/building.md) | Building the Windows app, including a cross-build from Linux, and how to verify it |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Error messages and their causes |
+
 ## Run from source
 
 Install Node.js 22.13.0 or later with npm, then run these commands from the project root.
@@ -36,7 +49,7 @@ To share the app, zip the entire `Flowline-win32-x64` folder. Extract it on the 
 
 - Open **History** in the top bar to search the last 20 selections by file or folder. Files opened together stay in one entry. Click an entry to read the latest files from disk. Reopening a selection moves it to the top.
 - Turn on **Reopen last logs on startup** in History if you want Flowline to reopen the most recent selection automatically. This is off by default. If a file has moved, use **Open logs** to select it again.
-- Use the **×** beside a selection to remove it, or **Clear history** to remove every entry. Both actions leave the original files and current session intact. History stores local file paths, opening times and entry IDs in `recent-logs.json` inside the app’s user data folder. Log content and payloads are excluded.
+- Use the **×** beside a selection to remove it, or **Clear history** to remove every entry. Both actions leave the original files and current session intact. History stores local file paths, opening times and entry IDs in `recent-logs.json` inside the app’s user data folder (`%APPDATA%\flowline-log-explorer` on Windows, `~/.config/flowline-log-explorer` on Linux). Log content and payloads are excluded.
 - Flowline remembers your theme, sort order, diagram view, Flow details orientation, log text size and line wrapping on this device. Repository, remote, model and API key preferences are saved separately in `cursor-settings.json`. Clearing log history preserves these preferences.
 
 ## Investigate a flow
@@ -149,3 +162,5 @@ The Node tests cover parsing, thread and request boundaries, original source lin
 The issue tests require Git. They use synthetic evidence, a simulated Cursor response and disposable local Git repositories, including a local bare remote. They do not call Cursor or push to a hosted remote.
 
 The history smoke test launches Electron twice with a temporary user profile. It verifies reopening a group, updated files, missing files, saved view preferences and clearing history.
+
+All three smoke commands open an Electron window, so they need a display. On a headless Linux machine run them under `xvfb-run -a`, for example `xvfb-run -a npm run smoke`.
