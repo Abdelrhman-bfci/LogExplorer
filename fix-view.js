@@ -4,8 +4,16 @@
 let activeFix;
 const cursorButton = byId('cursor-settings');
 const fixAction = (action, data) => window.logExplorer.issueFix(action, data);
-cursorButton.hidden = !window.logExplorer?.issueFix;
-cursorButton.onclick = () => activeFix ? showFix(activeFix) : cursorSettings();
+// A build without the Cursor integration exposes no issueFix bridge. Remove the
+// control instead of leaving a hidden button that would open an empty drawer.
+if (window.logExplorer?.issueFix) {
+  cursorButton.onclick = () => activeFix ? showFix(activeFix) : cursorSettings();
+  // The log-files drawer repeats this beside the local-only note. It lives here
+  // so a build without the integration carries neither the control nor the text.
+  window.cursorPrivacyNote = 'Logs are parsed locally. Solving an issue shares the context you approve and selected source code with Cursor. Check for sensitive values before sharing or copying.';
+} else {
+  cursorButton.remove();
+}
 
 function fixPanel(title, subtitle, glyph) {
   const content = openDrawer(title, subtitle, glyph);

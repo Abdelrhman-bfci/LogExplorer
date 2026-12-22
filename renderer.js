@@ -334,7 +334,8 @@ byId('source').onclick = () => {
   for (const file of session.files) content.append(box('filename', icon('FileText'), file));
   content.append(detailsGrid([['Thread flows', session.flows.length], ['Traces', session.traces?.length || 0],
     ['Spans', session.spans?.length || 0], ['Unlinked exceptions', session.stats.unlinked || 0], ['Unlinked settings', session.stats.unlinkedConfig || 0]]));
-  content.append(make('p', 'Logs are parsed locally. Solving an issue shares the context you approve and selected source code with Cursor. Check for sensitive values before sharing or copying.'));
+  content.append(make('p', window.cursorPrivacyNote ||
+    'Logs are parsed locally. Nothing is uploaded and the parsed session stays in memory on this device.'));
   if (window.logExplorer?.logHistory) content.append(button('Recent logs', showLogHistory, 'text-btn', 'History'));
   if (!session.sample) content.append(button('Show sample data', () => {
     byId('drawer').close();
