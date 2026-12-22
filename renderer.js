@@ -14,14 +14,32 @@ const onlyStars = () => starFilter.getAttribute('aria-pressed') === 'true';
 const mobile = matchMedia('(max-width: 960px)');
 const closeRail = () => document.body.classList.remove('show-list');
 const dashboardView = byId('dashboard-view');
-let dashboardOpen = false, dashFilter = 'all';
+let dashboardOpen = false, dashboardSelection;
 
 // The dashboard summarizes the loaded session. It never re-reads a log file.
 function renderDash() {
-  renderDashboard(dashboardView, requestMetrics(flows), {
-    filter: dashFilter,
-    onFilter: key => { dashFilter = key; renderDash(); },
-    onOpen: term => { setDashboard(false); search.value = term; filterFlows(); },
+  renderDashboard(dashboardView, requestMetrics(session.flows), {
+    onOpen: row => {
+      setDashboard(false);
+      if (flows !== session.flows) switchGroup('thread');
+      rawMode = false;
+      activeTab = 'Events';
+      stateFilter = 'all';
+      pressed(starFilter, false);
+      // Match the measured inbound calls exactly. Searching all message text
+      // would also include partial flows and downstream calls with this code.
+      dashboardSelection = new Set(row.records.map(r => flows[r.index]));
+      search.value = row.label;
+      filterFlows();
+      if (mobile.matches) document.body.classList.add('show-list');
+    },
+    onSelect: index => {
+      setDashboard(false);
+      if (flows !== session.flows) switchGroup('thread');
+      rawMode = false;
+      activeTab = 'Events';
+      selectFlow(flows[index]);
+    },
     onClose: () => setDashboard(false),
     onOpenLogs: () => byId('open').click()
   });
@@ -31,7 +49,10 @@ function setDashboard(open) {
   document.body.classList.toggle('dashboard', open);
   dashboardView.hidden = !open;
   pressed(byId('dashboard'), open);
-  if (!open) return byId('dashboard').focus({ preventScroll: true });
+  if (!open) {
+    dashboardView.replaceChildren();
+    return byId('dashboard').focus({ preventScroll: true });
+  }
   renderDash();
   dashboardView.scrollTop = 0;
   dashboardView.focus({ preventScroll: true });
@@ -40,9 +61,10 @@ function setDashboard(open) {
 function setSession(result) {
   releaseLogView();
   session = result;
-  flows = result.flows;
-  for (const flow of flows) {
-    const fields = [flow.id, flow.code, flow.status, flow.state, flow.thread];
+  setGrouping(result.traces?.length && !result.flows.some(f => f.integrations.length) ? 'trace' : 'thread');
+  for (const flow of [...result.flows, ...(result.traces || []), ...(result.spans || [])]) {
+    const fields = [flow.id, flow.code, flow.status, flow.state, flow.thread, flow.traceId, ...(flow.spanIds || []), ...(flow.threads || [])];
+    for (const r of flow.records || []) fields.push(r.component, r.parentSpanId);
     for (const e of flow.events) fields.push(e.code, e.service, e.request, e.status, e.statusMessage, e.sender, e.receiver, e.clientUrl, e.exceptionId);
     flow.searchable = [...new Set(fields)].join(' ').toLowerCase();
   }
@@ -58,6 +80,7 @@ function setSession(result) {
   if (dashboardOpen) renderDash();
 }
 function resetFilters() {
+  dashboardSelection = null;
   search.value = '';
   stateFilter = 'all';
   pressed(starFilter, false);
@@ -66,7 +89,8 @@ function resetFilters() {
 function filterFlows(target) {
   const terms = search.value.toLowerCase().trim().split(/\s+/);
   matches = flows.filter(f => (!onlyStars() || bookmarks.has(f)) &&
-    (stateFilter === 'all' || f.state === stateFilter) && terms.every(t => f.searchable.includes(t)));
+    (stateFilter === 'all' || f.state === stateFilter) &&
+    (dashboardSelection ? dashboardSelection.has(f) : terms.every(t => f.searchable.includes(t))));
   if (sort.value === 'oldest') matches.reverse();
   if (sort.value === 'slowest') matches.sort((a, b) => (b.duration ?? -1) - (a.duration ?? -1));
   if (sort.value === 'fastest') matches.sort((a, b) => (a.duration ?? Infinity) - (b.duration ?? Infinity));
@@ -126,7 +150,7 @@ function renderList() {
     if (bookmarks.has(f)) name.append(icon('Bookmark', 13));
     const sub = box('flow-sub mono', make('span', time(f.start)), make('span', '·'), make('span', f.id.slice(0, 8) + (f.id.length > 8 ? '…' : '')));
     el.append(status, box('flow-text', name, sub), make('span', duration(f.duration), 'flow-time'));
-    el.title = [f.code, f.id, stateNames[f.state], f.status, f.thread, dateTime(f.start)].filter(Boolean).join(' · ');
+    el.title = [f.code, f.id, stateNames[f.state], f.status, threadLabel(f), f.traceId, dateTime(f.start)].filter(Boolean).join(' · ');
     el.setAttribute('aria-label', el.title);
     list.append(el);
   });
@@ -138,16 +162,17 @@ function renderList() {
   if (matches.length > pageSize) {
     pager.append(make('span', (start + 1) + '–' + Math.min(start + pageSize, matches.length) + ' of ' + matches.length), box('spacer'), prev, next);
   } else {
-    pager.append(icon('ArrowUpDown', 14), make('span', sort.selectedOptions[0].text), box('spacer'), make('span', matches.length + ' of ' + flows.length + ' flows'));
+    const noun = byId('list-heading').textContent.toLowerCase();
+    pager.append(icon('ArrowUpDown', 14), make('span', sort.selectedOptions[0].text), box('spacer'), make('span', matches.length + ' of ' + flows.length + ' ' + noun));
   }
 }
 function overview(flow) {
   const badge = box('badge ' + flow.state, icon(stateIcons[flow.state], 14), stateNames[flow.state]);
   const name = box('flow-title', make('h1', flow.code), badge);
   if (flow.status) name.append(make('span', flow.status, 'root-code mono'));
-  if (flow.thread) {
-    const thread = box('thread', icon('Cpu', 14), make('span', flow.thread));
-    thread.title = 'Thread · ' + flow.thread;
+  if (threadLabel(flow)) {
+    const thread = box('thread', icon('Cpu', 14), make('span', threadLabel(flow)));
+    thread.title = flow.threads?.join(' · ') || 'Thread · ' + flow.thread;
     name.append(thread);
   }
   const mark = pressed(iconButton('Bookmark this flow', 'Bookmark', () => toggleStar(flow)), bookmarks.has(flow));
@@ -158,10 +183,11 @@ function overview(flow) {
   prev.disabled = index <= 0;
   next.disabled = index === matches.length - 1;
   const actions = box('flow-actions', mark, box('nav-buttons', prev, next));
-  const uid = box('meta-id', make('span', flow.hasAsync ? 'Async UID' : 'Request UID'), make('code', flow.id), copyButton(flow.id, 'Copy UID'));
+  const idLabel = flow.scope ? groupLabels[flow.scope] : flow.id === flow.traceId ? 'Trace ID' : flow.hasAsync ? 'Async UID' : 'Request UID';
+  const uid = box('meta-id', make('span', idLabel), make('code', flow.id), copyButton(flow.id, 'Copy ' + idLabel));
   uid.querySelector('code').title = flow.id;
   const toggle = button('Raw log', () => {
-    if (rawMode && logView?.issue) return returnToIssue(logView.issue);
+    if (rawMode && logView?.evidence) return returnFromLog();
     rawMode = !rawMode;
     renderDetail();
     byId('raw-toggle').focus({ preventScroll: true });
@@ -170,10 +196,12 @@ function overview(flow) {
   toggle.prepend(make('span', null, 'switch-track'));
   toggle.setAttribute('role', 'switch');
   toggle.setAttribute('aria-checked', String(rawMode));
-  toggle.title = 'Show original log lines for this request on its thread';
+  toggle.title = flow.scope ? 'Show records for this ' + flow.scope : 'Show original log lines for this request on its thread';
   uid.append(toggle);
   const metadata = box('meta', box('row', icon('CalendarDays', 15), dateTime(flow.start)), box('row', icon('Timer', 16), duration(flow.duration)), uid);
-  return box('overview', name, actions, metadata);
+  const overview = box('overview', name, actions, metadata);
+  if (flow.traceId || flow.spanIds?.length) overview.append(traceMetadata(flow));
+  return overview;
 }
 function addIntegrations(flow, area) {
   if (!flow.integrations.length) return area.append(empty('No integrations', 'No component calls were recorded.', 'Network'));
@@ -194,20 +222,36 @@ function addIssues(flow, area) {
     area.append(item);
   }
 }
-function openIssueLog(issue, ref) {
+function openLogEvidence(event, ref) {
   // An issue can also be opened from a service inside the expanded diagram.
   byId('drawer').close();
   byId('expanded').close();
   rawMode = true;
-  renderDetail({ issue, ref });
+  const query = detail.querySelector('.config-tools input')?.value;
+  renderDetail({ event, ref, query });
   byId('raw-toggle').focus({ preventScroll: true });
 }
-function returnToIssue(issue) {
-  const index = selected.issues.indexOf(issue);
+function returnFromLog() {
+  const { evidence, query } = logView;
+  const setting = evidence.kind === 'config';
   rawMode = false;
-  activeTab = 'Issues';
+  activeTab = setting ? 'Configuration' : evidence.kind === 'record' ? 'Records' : 'Issues';
   renderDetail();
-  const card = detail.querySelectorAll('.issue-card')[index];
+  if (evidence.kind === 'record') return detail.querySelector('.trace-records').showRecord(evidence.index);
+  if (setting) {
+    const field = detail.querySelector('.config-tools input');
+    if (query) {
+      field.value = query;
+      field.dispatchEvent(new Event('input'));
+    }
+    const index = configItems(selected).indexOf(evidence);
+    const item = detail.querySelector('[data-config-index="' + index + '"]');
+    item.open = true;
+    item.querySelector('summary').focus({ preventScroll: true });
+    item.scrollIntoView({ block: 'center' });
+    return;
+  }
+  const card = detail.querySelectorAll('.issue-card')[selected.issues.indexOf(evidence)];
   card?.querySelector('.view-issue')?.focus({ preventScroll: true });
   card?.scrollIntoView({ block: 'center' });
 }
@@ -222,6 +266,9 @@ function addTabs(flow) {
     ['Issues', 'CircleAlert', flow.issues.length, addIssues],
     ['UID links', 'Link2', null, addRequestAsync]
   ];
+  if (flow.records) spec.push(['Records', 'Logs', flow.records.length, addTraceRecords]);
+  if (!flow.records && activeTab === 'Records') activeTab = 'Events';
+  if (flow.records && !eventItems(flow).length && activeTab === 'Events') activeTab = 'Records';
   function show(name) {
     activeTab = name;
     [...tabs.children].forEach((el, i) => pressed(el, spec[i][0] === name));
@@ -270,7 +317,7 @@ for (const [state, name] of Object.entries({ all: 'All', ...stateNames })) {
   el.dataset.state = state;
   byId('filters').append(el);
 }
-search.oninput = () => filterFlows();
+search.oninput = () => { dashboardSelection = null; filterFlows(); };
 sort.onchange = () => {
   localStorage.setItem('flowSort', sort.value);
   filterFlows();
@@ -285,7 +332,8 @@ byId('scrim').onclick = closeRail;
 byId('source').onclick = () => {
   const content = openDrawer('Log files', session.sample ? 'Synthetic sample data' : 'Loaded locally', 'Files');
   for (const file of session.files) content.append(box('filename', icon('FileText'), file));
-  content.append(detailsGrid([['Flows', flows.length], ['Unlinked exceptions', session.stats.unlinked || 0], ['Unlinked settings', session.stats.unlinkedConfig || 0]]));
+  content.append(detailsGrid([['Thread flows', session.flows.length], ['Traces', session.traces?.length || 0],
+    ['Spans', session.spans?.length || 0], ['Unlinked exceptions', session.stats.unlinked || 0], ['Unlinked settings', session.stats.unlinkedConfig || 0]]));
   content.append(make('p', 'Logs are parsed locally. Solving an issue shares the context you approve and selected source code with Cursor. Check for sensitive values before sharing or copying.'));
   if (window.logExplorer?.logHistory) content.append(button('Recent logs', showLogHistory, 'text-btn', 'History'));
   if (!session.sample) content.append(button('Show sample data', () => {
@@ -351,6 +399,11 @@ document.addEventListener('keydown', e => {
     }
     return;
   }
+  if (!dashboardOpen && logView?.handleKey(e)) return;
+  if (dashboardOpen && ((e.metaKey || e.ctrlKey) && e.key === 'f' || e.key === '/' && !e.target.closest('input'))) {
+    e.preventDefault();
+    return dashboardView.querySelector('input')?.focus();
+  }
   if ((e.metaKey || e.ctrlKey) && e.key === 'f' && byId('find-log')) {
     e.preventDefault();
     return byId('find-log').click();
@@ -359,12 +412,12 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     return byId('open').click();
   }
+  if (dashboardOpen && e.target.closest('input[type=search]') && e.key === 'Escape' && e.target.value) return;
   if (e.key === 'Escape' && dashboardOpen) return setDashboard(false);
   if (e.key === 'Escape') closeRail();
   if (e.target.closest('input,select') || e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.key === '/') {
     e.preventDefault();
-    if (dashboardOpen) setDashboard(false);
     if (mobile.matches) document.body.classList.add('show-list');
     search.focus();
   }

@@ -5,8 +5,9 @@
 async function indexLog(blob, source, emit, stats) {
   const parse = typeof module !== 'undefined' ? require('./parser').createParser : createParser;
   const records = [], offsets = [0];
-  const parser = parse(e => emit({ ...e, source }), stats, (line, thread) => {
-    records.push({ line, thread: thread || null });
+  const parser = parse(e => emit({ ...e, source }), stats, (line, thread, entry) => {
+    const info = entry.trace ? { ...entry.trace, time: entry.time, component: entry.component, level: entry.level } : null;
+    records.push({ line, thread: thread || null, ...info });
   });
   const decoder = new TextDecoder();
   let tail = '', count = 0, bytes = 0, wasCR = false;
@@ -47,7 +48,7 @@ function anchorFlow(flow, logs) {
   for (const event of flow.events) {
     for (const ref of event.refs) {
       const records = logs.get(ref.source).records;
-      const scope = files.get(ref.source) || { ranges: [], last: -1, open: false };
+      const scope = files.get(ref.source) || { ranges: [], last: -1, open: false, traceId: flow.traceId };
       for (const line of [ref.line, ref.routeLine, ref.payloadLine, ref.urlLine]) {
         if (!Number.isInteger(line)) continue;
         const index = recordIndex(records, line);
@@ -74,18 +75,78 @@ function assignLogRanges(flows, logs) {
   // EOF) closes the trace, so even a long timeout keeps its final stack trace.
   for (const { records, count } of logs.values()) {
     const active = new Map();
+    const byTrace = new Map();
     for (const [i, record] of records.entries()) {
-      const scope = record.scope || active.get(record.thread);
+      const { thread, traceId } = record;
+      const activeScope = active.get(thread);
+      // A worker can resume a suspended trace before its next business
+      // marker. Use explicit context when deciding where diagnostics belong.
+      const tagged = traceId && byTrace.get(thread)?.get(traceId);
+      const scope = record.scope || tagged || (traceId && activeScope?.traceId && traceId !== activeScope.traceId
+        ? null : activeScope);
       if (!scope) continue;
       const last = records[i + 1] ? records[i + 1].line - 1 : count;
       const previous = scope.ranges.at(-1);
       if (previous?.last === record.line - 1) previous.last = last;
       else scope.ranges.push({ line: record.line, last });
-      if (!record.thread) continue;
-      if (i < scope.last || scope.open) active.set(record.thread, scope);
-      else active.delete(record.thread);
+      if (!thread) continue;
+      const pending = i < scope.last || scope.open;
+      if (pending) active.set(thread, scope);
+      else active.delete(thread);
+      if (scope.traceId) {
+        if (!byTrace.has(thread)) byTrace.set(thread, new Map());
+        if (pending) byTrace.get(thread).set(scope.traceId, scope);
+        else byTrace.get(thread).delete(scope.traceId);
+      }
     }
   }
+}
+
+// A trace is global across the selected files. A span is unique only
+// inside its trace. Each record includes its continuation lines, never
+// neighboring records from other traces sharing the worker.
+function traceViews(flows, logs) {
+  const summarize = typeof module !== 'undefined' ? require('./flows').summarizeTrace : summarizeTrace;
+  const traces = new Map(), spans = new Map();
+  function groups({ traceId, spanId }) {
+    if (!traceId) return [];
+    if (!traces.has(traceId)) traces.set(traceId, { scope: 'trace', id: traceId, traceId, records: [], events: [], logRanges: [] });
+    const result = [traces.get(traceId)];
+    if (spanId) {
+      const key = traceId + ':' + spanId;
+      if (!spans.has(key)) spans.set(key, { scope: 'span', id: spanId, traceId, spanId, records: [], events: [], logRanges: [] });
+      result.push(spans.get(key));
+    }
+    return result;
+  }
+  for (const [source, { records, count }] of logs) {
+    for (const [i, record] of records.entries()) {
+      if (!record.traceId) continue;
+      const { line, thread, traceId, spanId, parentSpanId, time, level, component } = record;
+      const last = (records[i + 1]?.line ?? count + 1) - 1;
+      const row = { line, thread, traceId, spanId, parentSpanId, time, level, component, source };
+      for (const group of groups(row)) {
+        group.records.push(row);
+        if (group.logRanges.at(-1)?.source !== source) group.logRanges.push({ source, ranges: [] });
+        const ranges = group.logRanges.at(-1).ranges;
+        if (ranges.at(-1)?.last === line - 1) ranges.at(-1).last = last;
+        else ranges.push({ line, last });
+      }
+    }
+  }
+  for (const flow of flows) {
+    for (const e of flow.events) {
+      if (!e.traceId) continue;
+      for (const group of groups(e)) group.events.push({ ...e });
+    }
+  }
+  function finish(map) {
+    return [...map.values()].filter(g => g.records.length).map(summarize).sort((a, b) => b.start - a.start);
+  }
+  const views = { traces: finish(traces), spans: finish(spans) };
+  let index = flows.length;
+  for (const group of [...views.traces, ...views.spans]) group.logIndex = index++;
+  return views;
 }
 
 function createLogReader(blobs, sources, offsets, requests) {
@@ -121,8 +182,10 @@ async function analyzeSources(blobs, sources) {
   const flows = group(events);
   assignLogRanges(flows, logs);
   const bodies = store(flows);
-  const readLog = createLogReader(blobs, sources, sources.map(s => logs.get(s).offsets), flows.map(f => f.logRanges));
-  return { bodies, readLog, data: { flows, stats, files: sources } };
+  const views = traceViews(flows, logs);
+  const ranges = [...flows, ...views.traces, ...views.spans].map(f => f.logRanges);
+  const readLog = createLogReader(blobs, sources, sources.map(s => logs.get(s).offsets), ranges);
+  return { bodies, readLog, data: { flows, ...views, stats, files: sources } };
 }
 
-if (typeof module !== 'undefined') module.exports = { analyzeSources, indexLog, sourceLineNumbers };
+if (typeof module !== 'undefined') module.exports = { analyzeSources, indexLog, sourceLineNumbers, traceViews };

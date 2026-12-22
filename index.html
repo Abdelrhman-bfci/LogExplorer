@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; connect-src 'none'; form-action 'none'">
   <title>Flowline · Log Explorer</title>
   <link rel="stylesheet" href="node_modules/codemirror/lib/codemirror.css">
+  <link rel="stylesheet" href="node_modules/codemirror/addon/fold/foldgutter.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="fix-view.css">
 </head>
@@ -37,7 +38,7 @@
     <aside id="rail">
       <div class="rail-head">
         <div class="row">
-          <h2>Flows</h2><span class="count" id="flow-count"></span>
+          <h2 id="list-heading">Flows</h2><span class="count" id="flow-count"></span>
           <div class="spacer"></div>
           <button id="star-filter" class="icon-btn" title="Show bookmarked flows" aria-label="Show bookmarked flows" aria-pressed="false" data-icon="Bookmark"></button>
           <label class="icon-btn select-btn" title="Sort flows"><i data-icon="ArrowDownWideNarrow"></i>
@@ -49,6 +50,7 @@
             </select>
           </label>
         </div>
+        <div id="grouping" class="segments" role="group" aria-label="Group logs by" hidden></div>
         <label class="search-box"><i data-icon="Search"></i>
           <input id="search" type="search" placeholder="Search flows, UID, service…" aria-label="Search flows"><kbd>/</kbd>
         </label>
@@ -66,7 +68,12 @@
   <div id="notice" role="status" hidden></div>
   <script src="node_modules/lucide/dist/umd/lucide.min.js"></script>
   <script src="node_modules/codemirror/lib/codemirror.js"></script>
+  <script src="node_modules/codemirror/mode/xml/xml.js"></script>
+  <script src="node_modules/codemirror/addon/fold/foldcode.js"></script>
+  <script src="node_modules/codemirror/addon/fold/xml-fold.js"></script>
+  <script src="node_modules/codemirror/addon/fold/foldgutter.js"></script>
   <script src="payloads.js"></script>
+  <script src="telemetry.js"></script>
   <script src="parser.js"></script>
   <script src="source-log.js"></script>
   <script src="class-trace.js"></script>
@@ -79,10 +86,12 @@
   <script src="format.js"></script>
   <script src="metrics.js"></script>
   <script src="inspector.js"></script>
+  <script src="log-xml.js"></script>
   <script src="log-view.js"></script>
   <script src="fix-view.js"></script>
   <script src="history-view.js"></script>
   <script src="dashboard-view.js"></script>
+  <script src="trace-view.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 'use strict';
 
 function stepState(flow, call) {
-  if (flow.issues.some(i => i.request && i.request === call.request)) return 'error';
+  if (flow.issues.some(i => i.request && i.request === call.request && (!i.spanId || i.spanId === call.messages[0].spanId))) return 'error';
   return call.complete ? 'success' : 'partial';
 }
 function serviceStyle(name) {
@@ -120,8 +120,9 @@ function addFlowDiagram(flow, area) {
   const expanded = byId('expanded');
   const info = iconButton('How to read the flow', 'Info', () => {
     const content = openDrawer('Reading a flow', 'Evidence from your logs', 'Workflow');
+    if (flow.scope) content.append(make('p', 'A trace follows one Trace ID across files and workers. Each span covers the first through last record with that Span ID in this trace. The bent arrow indicates a recorded parent in this trace. Open Records to jump to a specific line.'));
     content.append(make('p', 'Arrows connect logged callers to services. Branches show separate requests in first-seen order. They do not establish concurrency or causality. Select a service to inspect the call.'),
-      make('p', 'Flow details follows the classes logged on this request’s thread in source order. Each step groups consecutive records from the same class. A named task or decision starts a new step. Select a step to inspect its input, output, settings and source lines.'),
+      make('p', 'Flow details follows the logged classes in source order. Each step groups consecutive records from the same class and worker. A named task or decision starts a new step. Select a step to inspect its input, output, settings and source lines.'),
       make('p', 'Input includes received messages. Output includes sent messages. The sequence shows what was logged. Unlogged method calls and values are unknown.'),
       make('p', 'Times show the interval from a request to its last response. The timeline includes time spent waiting on downstream services.'),
       make('p', 'Success indicates complete calls with a business status of 200 and no linked issue. A partial call lacks a request, a response or a status. A logged exception or another response code marks an error.'),
@@ -142,10 +143,17 @@ function addFlowDiagram(flow, area) {
       expand.focus();
     };
   });
-  const modes = selectBox([['graph', 'Graph', 'Workflow'], ['timeline', 'Timeline', 'ChartNoAxesGantt'],
-    ['classes', 'Flow details', 'ListTree']], diagramMode, mode => {
-    diagramMode = mode;
-    localStorage.setItem('diagramMode', mode);
+  const choices = [['graph', 'Graph', 'Workflow'], ['timeline', 'Timeline', 'ChartNoAxesGantt'],
+    ['classes', 'Flow details', 'ListTree']];
+  const hasSpans = flow.scope === 'trace' && flow.spanIds.length;
+  if (hasSpans) choices.unshift(['spans', 'Spans', 'GitBranch']);
+  let view = hasSpans ? 'spans' : flow.scope && !flow.integrations.length ? 'classes' : diagramMode;
+  const modes = selectBox(choices, view, mode => {
+    view = mode;
+    if (!flow.scope) {
+      diagramMode = mode;
+      localStorage.setItem('diagramMode', mode);
+    }
     paint();
   });
   const head = box('panel-head', make('h2', 'Flow diagram'), info, box('spacer'), modes, expand);
@@ -153,15 +161,17 @@ function addFlowDiagram(flow, area) {
   function paint() {
     releaseDiagram?.();
     releaseDiagram = null;
-    canvas.classList.toggle('class-canvas', diagramMode === 'classes');
-    canvas.classList.toggle('dots', diagramMode === 'graph');
-    if (diagramMode === 'classes') {
+    canvas.classList.toggle('class-canvas', view === 'classes');
+    canvas.classList.toggle('dots', view === 'graph');
+    if (view === 'spans') {
+      canvas.replaceChildren(spanTimeline(flow));
+    } else if (view === 'classes') {
       const trace = classFlowView(flow, session);
       releaseDiagram = trace.disconnect;
       canvas.replaceChildren(trace.element);
     } else if (!flow.integrations.length) {
       canvas.replaceChildren(empty('No calls recorded', 'See Issues for linked exceptions.', 'Workflow'));
-    } else if (diagramMode === 'graph') {
+    } else if (view === 'graph') {
       const graph = graphView(flow);
       releaseDiagram = graph.disconnect;
       canvas.replaceChildren(graph.rows);

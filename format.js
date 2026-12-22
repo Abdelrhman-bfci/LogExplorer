@@ -23,21 +23,29 @@ function prettyJson(raw) {
   return out.join('');
 }
 
-function prettyXml(raw) {
+function prettyXml(raw, sourceRows) {
   if (/<!DOCTYPE/i.test(raw)) throw new Error('DOCTYPE');
   const doc = new DOMParser().parseFromString(raw, 'application/xml');
   if (doc.querySelector('parsererror')) throw new Error('Invalid XML');
   const tokens = raw.match(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(?:[^'">]|"[^"]*"|'[^']*')*>|[^<]+/g);
   const out = [];
   const nodes = [...doc.getElementsByTagName('*')];
-  let depth = 0, next = 0, preserve = null;
+  let depth = 0, next = 0, preserve = null, row = 0;
   for (const token of tokens) {
+    const start = row;
+    if (sourceRows) row += token.match(/\n/g)?.length ?? 0;
     const close = token.startsWith('</');
     const open = /^<[^/!?]/.test(token);
     if (close) depth--;
     if (preserve === null) {
       if (!token.trim()) continue;
       if (out.length) out.push('\n', '  '.repeat(Math.min(depth, 80)));
+    }
+    // In the log editor, generated rows retain the physical source of
+    // their first token. Mixed text and CDATA may span several lines.
+    if (sourceRows) {
+      if (!out.length || preserve === null) sourceRows.push(start);
+      for (let line = start + 1; line <= row; line++) sourceRows.push(line);
     }
     out.push(token);
     if (close && preserve === depth) preserve = null;

@@ -37,7 +37,7 @@ To share the app, zip the entire `Flowline-win32-x64` folder. Extract it on the 
 - Open **History** in the top bar to search the last 20 selections by file or folder. Files opened together stay in one entry. Click an entry to read the latest files from disk. Reopening a selection moves it to the top.
 - Turn on **Reopen last logs on startup** in History if you want Flowline to reopen the most recent selection automatically. This is off by default. If a file has moved, use **Open logs** to select it again.
 - Use the **×** beside a selection to remove it, or **Clear history** to remove every entry. Both actions leave the original files and current session intact. History stores local file paths, opening times and entry IDs in `recent-logs.json` inside the app’s user data folder. Log content and payloads are excluded.
-- Flowline remembers your theme, sort order, diagram view, Flow details orientation and line wrapping on this device. Repository, remote, model and API key preferences are saved separately in `cursor-settings.json`. Clearing log history preserves these preferences.
+- Flowline remembers your theme, sort order, diagram view, Flow details orientation, log text size and line wrapping on this device. Repository, remote, model and API key preferences are saved separately in `cursor-settings.json`. Clearing log history preserves these preferences.
 
 ## Investigate a flow
 
@@ -50,27 +50,56 @@ To share the app, zip the entire `Flowline-win32-x64` folder. Extract it on the 
 - Select an issue card or **View in log** to highlight the error or exception at its original line within the request. If multiple files contain the issue, choose a specific source link. Use the arrows to move between issues, select the red line label to find the highlight again, or choose **Back to Issues** to return to the current card. **Inspect response** still opens the payload.
 - Select an Events row to inspect a message. Internal requests show the receiver code, client URL, and the paired response's status code and message. Open the row or select the service to see the full endpoint and copy it. Switch between request and response records for that request UID. Expand **Event details** for both UIDs, party codes, thread and source lines.
 - Use **Formatted** or **Raw**, wrap long lines, search within the body, or copy the current view. JSON formatting preserves numeric spelling and duplicate keys. Invalid documents and XML containing a DOCTYPE fall back to raw text.
-- Search **Configuration** by setting, value or component. Expand a row to check its description, endpoint, source and link confidence. **UID links** shows explicit request and async pairs across loaded files.
+- Search **Configuration** by name, value, component, endpoint, file or line number. Combine words to narrow the results. Expand a setting and select its source to highlight the original line on the request’s thread. **Back to Configuration** restores your search and reopens that setting.
+- **UID links** shows explicit request and async pairs across loaded files.
 
 | Shortcut | Action |
 | --- | --- |
 | `⌘/Ctrl O` | Open logs |
-| `/` | Focus flow search |
+| `F11` | Toggle full screen in Raw log |
+| `/` | Focus flow search or the dashboard request search |
 | `↑` / `↓` | Select the previous or next flow outside a text field |
-| `⌘/Ctrl F` | Find text inside an open payload or raw log |
+| `⌘/Ctrl F` | Find text inside an open payload or raw log, or search dashboard request codes |
 | `Enter` / `Shift Enter` | Next or previous search result |
-| `Esc` | Close search or the active inspector |
+| `Esc` | Close search, exit full screen or close the active inspector |
 
-## Compare response times
+## Follow OpenTelemetry traces
 
-Select **Dashboard** in the top bar to chart the average response time of the loaded logs. Select **Dashboard** again, **Back to flows** or press `Esc` to return to the flow list.
+When a file contains a valid trace ID, a grouping switch appears above the search box. Try **Trace ID** on the sample payment to follow the request from the gateway to the audit worker.
 
-- A call is timed from its first request message to its last response on the same request UID. A call without a recorded response has no interval, so it is left out of the averages; the panel footer states how many calls and requests were excluded.
-- Inbound requests are grouped by the message code the gateway logs, because the log records no path for them. Downstream calls are grouped by the path of the client URL logged before the call. Use **Requests** and **Endpoints** to chart one kind at a time.
-- Rows are sorted slowest first. Each row shows its average and the number of measured calls (`n=`). The table below adds the median, the slowest single call and the count of non-200 business statuses. A group averaged over fewer than three calls is marked, because a small sample is not yet a trend.
-- Times are shown in milliseconds below one second, in seconds below one minute, and in minutes beyond that.
-- Select a row to return to the flow list with that request code or URL path as the search.
-- The dashboard summarizes the session that is loaded. Opening another log rebuilds it.
+- **Thread** keeps the existing request and UID grouping on each worker. Logs with business calls open here by default.
+- **Trace ID** brings together records with the same trace ID across all open files and workers. The **Spans** diagram shows the time between each span’s first and last logged records. A single record gives no execution duration. A bent arrow marks a span whose parent appears in the trace.
+- **Span ID** isolates a single span within its trace. Select a bar to open that span, then use its trace ID or parent ID to navigate back. Identical span IDs in different traces stay separate.
+
+Search by ID or worker name, copy an ID from the header, or select a line in **Records** to open **Raw log** at its original location. The trace and span views include tagged records and their continuation lines. Use the source selector for other files and **Thread** for untagged diagnostics on the original worker. The dashboard counts each measured inbound request once, regardless of the selected view.
+
+Flowline reads local text and JSON Lines logs, including JBoss and MCC headers, named fields in ISO timestamped logs and key-value logs, and JSON fields at the top level or in `mdc` or `attributes`. It recognizes [OpenTelemetry log fields](https://opentelemetry.io/docs/specs/otel/compatibility/logging_trace_context/) such as `trace_id` and `span_id`, along with `traceId`, `spanId`, `trace.id`, `span.id` and optional `parent_span_id`. Trace IDs use 32 hexadecimal digits and span IDs use 16. All-zero IDs are ignored. A version 00 [W3C traceparent](https://www.w3.org/TR/trace-context/#parent-id) supplies the trace and upstream parent. The local span needs its own ID.
+
+These example records share a trace across two workers.
+
+```text
+2026-12-17T12:00:00.100Z INFO [gateway-1] trace_id=0123456789abcdef0123456789abcdef span_id=1111111111111111 Received payment
+2026-12-17T12:00:00.130Z INFO [audit-2] trace_id=0123456789abcdef0123456789abcdef span_id=2222222222222222 parent_span_id=1111111111111111 Saved audit record
+```
+
+## Read XML in Raw log
+
+1. Open **Raw log** for a request. Choose the full-screen icon at the right of the toolbar or press `F11`. The viewer keeps every line of the selected request on its thread, including diagnostics and stack traces. Use the wrap button for long lines and the **−** and **+** controls to adjust text size. Select the percentage to reset the size.
+2. Choose **Format XML** to indent all complete XML documents in place. To format just one document or fragment, select its XML first. The surrounding log stays visible. Invalid and incomplete XML and documents with a DOCTYPE stay raw.
+3. Use the document list and arrows to jump between messages. Click the triangles beside XML elements to fold or expand them. Searching reveals matches in folded sections. A dot in the line-number column marks a continuation of the same source line.
+4. **Copy XML** copies the selected formatted document. **Copy log** always copies the original source text in the current view. Both can include sensitive information.
+5. Choose **Raw** to restore the original layout. Press `Esc` or select the restore icon to leave full screen. Formatting never changes the file on disk.
+
+## Compare request performance
+
+Open **Dashboard** to compare inbound Client and MCC requests in the loaded logs. The dashboard groups them by request message code. Downstream calls remain available in each flow’s graph, timeline and Integrations tab.
+
+- Latency runs from the first request to the last response with the same request UID in that flow. Requests without a valid interval count as missing timings. They are excluded from latency and status calculations.
+- The summary shows the number measured, average, median, P95, peak and non-200 count. P95 is the 95th percentile by nearest rank. The non-200 percentage uses measured requests with a known business status.
+- Hover over or focus a point on **Latency over time** for the interval and sample count. Select it to list the interval’s requests from slowest to fastest. Select a request to open that exact flow. Gaps indicate intervals without measurements.
+- Rank **Slowest requests** by average, P95 or peak latency. The sample count turns amber for fewer than three measurements.
+- Search **Request breakdown** by code, sort by a column or choose **Non-200 only** to show codes with unsuccessful responses. The bars show successful, non-200 and unknown statuses. Select a code in the table or ranking to see its measured flows. Edit or clear the flow search to leave that selection.
+- Choose **Back to flows**, select **Dashboard** again or press `Esc` to return to the flow list.
 
 ## Solve an issue with Cursor
 
@@ -100,7 +129,7 @@ Only supported source extensions are included, such as Java, Kotlin, Groovy, Jav
 - A status is the logged business StatusCode, which may differ from an HTTP status. A non-200 response or a linked exception flags an error. Missing requests, responses or statuses leave a call partial. A complete trace can still omit failures.
 - Payloads can be inline, multiline or in separate records. For separate records, Flowline requires the same file, thread and request UID within 10 seconds, checks available message codes, directions and async IDs, and prefers the SOAP envelope over a duplicate unwrapped body. Conflicting matches are left unavailable. Only recognized log structures are supported.
 - A FraudEngine JSON request without IDs can appear separately as inferred from a recent active request on its thread. It does not create a confirmed integration. Responses on another worker without a correlation ID are left unpaired.
-- Configuration recognizes simple scalar settings on config or configuration lines and selected BTC, account type, bank SOF, channel and velocity fields. Explicit IDs take priority. Same-thread inferences use an active request within 60 seconds. A subsequent call only shows sequence. Unrecognized or unlinked settings remain unknown.
+- Configuration recognizes flat key-value lists and multiline maps within a log record, connector timeouts, retry limits, URL resolution, feature flags, amount limits, fee tiers and selected business rules. Logged `null` values can appear as written. **Observed context** groups selected BTC, account type, bank SOF, channel and velocity fields separately. Explicit IDs take priority. Same-thread inferences require an active request within 60 seconds. A subsequent call only shows sequence. Unrecognized or unlinked settings remain unknown.
 - A logged outbound URL is matched to the next request on that thread within 10 seconds if the service matches. Summaries omit URL credentials, query strings and fragments. The client URL is displayed as text and never contacted. Missing statuses and descriptions remain unknown.
 - Raw log mode includes same-thread records from the first through the last linked record, including envelopes, diagnostics, blank lines and stack traces. When the incoming request has no recorded response, its log continues until the next recognized invocation on that thread or the end of the file. Without a thread ID, only explicitly linked records appear. When no flows are recognized in any file, the viewer displays the full source instead.
 - The viewer reads the selected ranges on demand. Reopen a changed file to refresh the index. **Copy log** preserves the source text, including any sensitive values.

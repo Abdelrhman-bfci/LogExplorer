@@ -13,8 +13,8 @@ function routeLabel(e) {
 }
 function callForEvent(flow, event) {
   if (event.kind === 'payload') return event;
-  return flow.integrations.find(c => event.request ? c.request === event.request :
-    c.messages.some(m => m.kind === event.kind && refs(m) === refs(event))) || event;
+  return flow.integrations.find(c => c.messages.some(m => m === event ||
+    (m.kind === event.kind && refs(m) === refs(event)))) || event;
 }
 
 function clientDetails(call) {
@@ -39,6 +39,17 @@ function resultCell(call) {
   return subtext(statusCode(call.status), call.statusMessage, 'Status message');
 }
 
+function traceFields(e) {
+  const fields = [];
+  if (e.traceId) fields.push(['Trace ID', traceLink('trace', e)]);
+  if (e.spanId) fields.push(['Span ID', traceLink('span', e, e.spanId)]);
+  if (e.parentSpanId) fields.push(['Parent span ID', traceLink('span', e, e.parentSpanId)]);
+  return fields;
+}
+function linkDescription(e) {
+  if (!e.request && !e.async && e.traceId) return 'Logged trace context';
+  return e.inferred ? 'Inferred from same thread' : 'Explicit UID';
+}
 function eventDetails(e) {
   const link = field => display(e[field]) + (e[field + 'Linked'] ? ' (linked)' : '');
   const details = make('details', null, 'event-details');
@@ -46,7 +57,7 @@ function eventDetails(e) {
     ['Time', dateTime(e.time)], ['Route', routeLabel(e)],
     ...(e.kind === 'response' ? [['Event status', statusCode(e.status)], ['Status message', e.statusMessage]] : []),
     ['Request UID', e.request], ['Async UID', e.async], ['Sender code', link('sender')], ['Receiver code', link('receiver')],
-    ['Thread', e.thread], ['Flow link', e.inferred ? 'Inferred from the active request on this thread' : 'Explicit UID'],
+    ['Thread', e.thread], ...traceFields(e), ['Flow link', linkDescription(e)],
     ['Event source', refs(e)], ['Payload source', e.payload ? e.payload.source + ':' + e.payload.line + (e.payload.linked ? ' (linked)' : '') : null]
   ]));
   return details;
@@ -210,8 +221,7 @@ function showDocument(raw, format, host) {
 }
 
 function inspectEvent(flow, initial) {
-  const pair = initial.request && initial.kind !== 'payload'
-    ? eventItems(flow).filter(e => e.request === initial.request && e.kind !== 'payload') : [initial];
+  const pair = callForEvent(flow, initial).messages || [initial];
   const content = openDrawer('Event payload', shortService(initial.service) + ' · ' + display(initial.request), 'CodeXml');
   content.classList.add('inspector');
   const tabs = box('message-tabs');
@@ -241,7 +251,7 @@ function inspectEvent(flow, initial) {
 }
 function inspectCall(flow, call) {
   const content = openDrawer(call.service, display(call.caller) + ' → ' + display(call.service), serviceStyle(call.service)[0]);
-  const issues = flow.issues.filter(i => i.request && i.request === call.request);
+  const issues = flow.issues.filter(i => i.request && i.request === call.request && (!i.spanId || i.spanId === call.messages[0].spanId));
   const evidence = call.messages.flatMap(m => m.refs.map(r => r.source + ':' + (r.routeLine || r.line))).join(', ');
   if (call.caller === 'Gateway') content.append(clientDetails(call));
   const status = call.caller === 'Gateway' ? [] : [['Business status', statusCode(call.status)], ['Status message', call.statusMessage]];
@@ -257,27 +267,31 @@ function inspectCall(flow, call) {
   if (!issues.length) content.append(make('p', 'No issue linked to this request.', 'muted'));
   for (const issue of issues) content.append(issueInfo(issue, flow));
 }
+function sourceLinks(event) {
+  if (!event.refs?.length) return null;
+  const sources = box('issue-sources');
+  for (const ref of event.refs) {
+    const link = button('', () => openLogEvidence(event, ref), 'link issue-source', 'FileText');
+    link.append(make('span', ref.source + ':' + ref.line));
+    link.title = 'Open original log at line ' + ref.line;
+    sources.append(link);
+  }
+  return sources;
+}
 function issueInfo(e, flow) {
   const heading = box('row', icon('CircleAlert'), make('strong', e.code), make('span', time(e.time), 'mono'));
-  const sources = box('issue-sources');
-  const open = () => openIssueLog(e, e.refs[0]);
+  const open = () => openLogEvidence(e, e.refs[0]);
   if (e.refs?.length) {
     const view = button('View in log', open, 'text-btn view-issue', 'FileSearch');
     view.title = 'Open ' + e.code + ' at ' + e.refs[0].source + ':' + e.refs[0].line;
     view.setAttribute('aria-label', 'View in log · ' + e.code + ' · Line ' + e.refs[0].line);
     heading.append(view);
-    for (const ref of e.refs) {
-      const link = button('', () => openIssueLog(e, ref), 'link issue-source', 'FileText');
-      link.append(make('span', ref.source + ':' + ref.line));
-      link.title = 'Open original log at line ' + ref.line;
-      sources.append(link);
-    }
   }
   if (window.logExplorer?.issueFix) heading.append(issueFixButton(e, flow));
   const card = box('issue-card', heading,
-    detailsGrid([['Service', e.service], ['Link', e.inferred ? 'Inferred from same thread' : 'Explicit UID'], ['Request UID', e.request],
+    detailsGrid([['Service', e.service], ...traceFields(e), ['Link', linkDescription(e)], ['Request UID', e.request],
       ...(e.kind === 'response' ? [['Business status', statusCode(e.status)], ['Status message', e.statusMessage]] : [['Exception UID', e.exceptionId], ['Site', e.site], ['HTTP', e.http], ['Causes', e.causes?.join(' → ')]]),
-      ['Source', sources.childElementCount ? sources : null]]));
+      ['Source', sourceLinks(e)]]));
   if (e.refs?.length) card.onclick = event => {
     if (!event.target.closest('button') && !window.getSelection()?.toString()) open();
   };
@@ -302,7 +316,8 @@ function addEvents(flow, area) {
       const call = internal ? callForEvent(flow, e) : e;
       const message = internal ? subtext(code, 'Receiver · ' + (call.receiver || 'Not logged')) : code;
       const route = internal ? subtext(routeLabel(e), call.clientUrl || 'URL not logged', 'Client URL') : routeLabel(e);
-      return { action, values: [make('span', time(e.time), 'mono'), eventType(e), message, route, resultCell(call), payload, icon('ChevronRight', 15)] };
+      const stamp = make('span', time(e.time), 'mono');
+      return { action, values: [flow.scope ? subtext(stamp, e.thread, 'Thread') : stamp, eventType(e), message, route, resultCell(call), payload, icon('ChevronRight', 15)] };
     });
     slot.replaceChildren(dataTable(['Time', type, 'Message code', 'Route', 'Response status', 'Payload', ''], rows));
     if (!rows.length) slot.append(empty('No matching events', 'Select another type to see messages.'));
@@ -317,43 +332,70 @@ function addConfigurations(flow, area) {
   if (!items.length) return area.append(empty('No linked configuration', 'No recognized settings or context were observed in this flow.', 'SlidersHorizontal'));
   const field = make('input');
   field.type = 'search';
-  field.placeholder = 'Find a setting or value…';
+  field.placeholder = 'Search settings, values or sources';
   field.setAttribute('aria-label', 'Search configuration');
   const search = make('label', null, 'search-box');
   search.append(icon('Search'), field);
   const list = box('config-list');
+  const count = make('span', null, 'muted');
+  count.setAttribute('aria-live', 'polite');
+  const toggle = button('Collapse groups', () => {
+    const open = !list.querySelector('.config-group[open]');
+    for (const group of list.children) group.open = open;
+    updateToggle();
+  }, 'text-btn', 'ListTree');
+  function updateToggle() {
+    toggle.lastChild.textContent = list.querySelector('.config-group[open]') ? 'Collapse groups' : 'Expand groups';
+  }
   const groups = new Map();
-  items.sort((a, b) => Number(!!a.category) - Number(!!b.category));
-  for (const e of items) {
+  for (const [index, e] of items.entries()) {
     const name = e.category || e.component || e.description || 'Configuration';
     if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(e);
+    const text = [name, e.value, e.name, e.description, e.endpoint, refs(e)].join(' ').toLowerCase();
+    groups.get(name).push({ e, text, index });
   }
+  const ordered = [...groups].sort(([a], [b]) => Number(a === 'Observed context') - Number(b === 'Observed context'));
   function render() {
     list.replaceChildren();
-    for (const [name, events] of groups) {
-      const matches = events.filter(e => [name, e.value, e.name, e.description].join(' ').toLowerCase().includes(field.value.toLowerCase()));
+    const words = field.value.trim().toLowerCase().split(/\s+/);
+    let found = 0;
+    for (const [name, events] of ordered) {
+      const matches = events.filter(item => words.every(word => item.text.includes(word)));
+      found += matches.length;
       if (!matches.length) continue;
       const group = make('details', null, 'config-group');
       group.open = true;
       const title = make('summary');
       title.append(icon(name === 'Observed context' ? 'ScanEye' : 'Settings2'), make('strong', name), make('span', matches.length, 'count'), box('spacer'), icon('ChevronDown', 15));
       group.append(title);
-      for (const e of matches) {
+      group.ontoggle = updateToggle;
+      for (const { e, index } of matches) {
         const item = make('details', null, 'setting');
+        item.dataset.configIndex = index;
         const summary = make('summary');
-        summary.append(icon('ChevronRight', 14), make('span', e.name), make('code', display(e.value), 'setting-value'),
+        const name = make('span', e.name);
+        const property = /^(?:fileUrl|dbUrl|resolved)$/i.test(e.name) && e.description;
+        summary.append(icon('ChevronRight', 14), subtext(name, property), make('code', display(e.value), 'setting-value'),
           make('span', e.inferred ? 'Inferred' : 'Explicit', 'confidence' + (e.inferred ? '' : ' explicit')));
-        item.append(summary, detailsGrid([['Description', e.description], ['Component', e.component], ['Endpoint', e.endpoint],
-          ['Next observed call', nextConfigCall(e, flow)], ['Link', e.inferred ? 'Inferred from same thread' : 'Explicit UID'],
-          ['Logged at', time(e.time)], ['Source', refs(e)]]));
+        item.append(summary);
+        item.ontoggle = () => {
+          if (!item.open || item.childElementCount > 1) return;
+          const pairs = [['Description', e.description], ['Component', e.component], ['Endpoint', e.endpoint],
+            ['Next observed call', e.category ? null : nextConfigCall(e, flow)],
+            ...traceFields(e), ['Link', linkDescription(e)],
+            ['Logged at', time(e.time)], ['Source', sourceLinks(e)]];
+          item.append(detailsGrid(pairs.filter(([, value]) => value != null)));
+        };
         group.append(item);
       }
       list.append(group);
     }
-    if (!list.childElementCount) list.append(empty('No matching settings', 'Try a different name or value.'));
+    count.textContent = found + ' of ' + items.length + ' shown';
+    toggle.hidden = !found;
+    if (!found) list.append(empty('No matching settings', 'Try a different name, value or source line.'));
+    updateToggle();
   }
   field.oninput = render;
-  area.append(box('config-tools', search, make('span', 'Expand a setting to see its source and link details.', 'muted')), list);
+  area.append(box('config-tools', search, count, box('spacer'), toggle), list);
   render();
 }

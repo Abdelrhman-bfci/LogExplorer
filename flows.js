@@ -4,7 +4,7 @@
 // already matched message, never from a neighboring request.
 function fillMessageDetails(event) {
   const body = event.payload;
-  if (!body || !['request', 'response'].includes(event.kind)) return;
+  if (!body?.raw || !['request', 'response'].includes(event.kind)) return;
   let receiver, status, description;
   if (body.format === 'XML') {
     receiver = /<(?:[\w.-]+:)?Receiver>\s*([\w.-]{1,96})\s*</i.exec(body.raw)?.[1];
@@ -51,7 +51,9 @@ function groupEvents(events) {
   const targets = new Map();
   const eligible = e => e.source && e.thread && e.request && e.code && e.time != null &&
     ['request', 'response'].includes(e.kind);
-  const compatible = (o, e) => o.time != null && Math.abs(o.time - e.time) <= 10000 &&
+  const sameContext = (a, b) => (!a.traceId || !b.traceId || a.traceId === b.traceId) &&
+    (!a.spanId || !b.spanId || a.spanId === b.spanId);
+  const compatible = (o, e) => sameContext(o, e) && o.time != null && Math.abs(o.time - e.time) <= 10000 &&
     (!o.async || !e.async || o.async === e.async) && (!o.code || o.code === e.code) &&
     (!o.direction || o.direction === e.kind);
   for (const event of ordinary) {
@@ -63,7 +65,7 @@ function groupEvents(events) {
   }
   events = ordinary.map(e => {
     if (!eligible(e)) return e;
-    const matches = (observations.get(key(e)) || []).filter(o => Math.abs(o.time - e.time) <= 10000);
+    const matches = (observations.get(key(e)) || []).filter(o => sameContext(o, e) && Math.abs(o.time - e.time) <= 10000);
     const result = { ...e };
     if (!result.payload) {
       const candidates = (bodies.get(bodyKey(e)) || []).filter(o => targets.get(o) === e);
@@ -90,7 +92,23 @@ function groupEvents(events) {
     threads.get(thread).push(event);
   }
   const flows = [];
-  for (const items of threads.values()) flows.push(...groupThread(items));
+  for (const items of threads.values()) {
+    // Workers can interleave several traces with the same UIDs. Only borrow
+    // a partition for an untagged event if its UID has a single known trace.
+    const owners = new Map(), partitions = new Map();
+    for (const e of items) {
+      if (!e.traceId) continue;
+      for (const id of [e.request, e.async]) {
+        if (id) owners.set(id, owners.has(id) && owners.get(id) !== e.traceId ? null : e.traceId);
+      }
+    }
+    for (const e of items) {
+      const trace = e.traceId || owners.get(e.request) || owners.get(e.async) || null;
+      if (!partitions.has(trace)) partitions.set(trace, []);
+      partitions.get(trace).push(e);
+    }
+    for (const partition of partitions.values()) flows.push(...groupThread(partition));
+  }
   return flows.sort((a, b) => b.start - a.start);
 }
 
@@ -111,8 +129,8 @@ function groupThread(events) {
   const groups = new Map();
   for (const event of events) {
     const { request, async } = event;
-    if (supplemental(event) && (async ? !known.has(async) : (!request || (links.has(request) ? !links.get(request) : !plain.has(request))))) continue;
-    const id = async || (known.has(request) ? request : links.get(request)) || request;
+    if (!event.traceId && supplemental(event) && (async ? !known.has(async) : (!request || (links.has(request) ? !links.get(request) : !plain.has(request))))) continue;
+    const id = async || (known.has(request) ? request : links.get(request)) || request || event.traceId;
     if (!id) continue;
     if (!groups.has(id)) groups.set(id, []);
     groups.get(id).push(event);
@@ -166,9 +184,18 @@ function mergeCopies(items) {
   return unique;
 }
 
-function summarize(id, events) {
+function summarize(id, events, traceView = false) {
   const hasAsync = events.some(e => e.async === id && !['config', 'decision', 'payload'].includes(e.kind));
   const calls = new Map();
+  const openSpans = new Map();
+  const requestSpans = new Map();
+  if (traceView) {
+    for (const e of events) {
+      if (e.kind !== 'request' || !e.request || !e.spanId) continue;
+      if (!requestSpans.has(e.request)) requestSpans.set(e.request, new Set());
+      requestSpans.get(e.request).add(e.spanId);
+    }
+  }
   const issues = [];
   for (const event of events) {
     if (['config', 'decision', 'payload'].includes(event.kind)) continue;
@@ -177,7 +204,19 @@ function summarize(id, events) {
       continue;
     }
     fillMessageDetails(event);
-    const key = event.request || event;
+    // Preserve UID pairing when a response is logged in a different span.
+    // A shared trace may also contain separate invocations reusing that UID.
+    let key = event.request || event;
+    if (requestSpans.get(event.request)?.size > 1) {
+      key = JSON.stringify([event.spanId, event.request]);
+    } else if (!event.request && event.spanId) {
+      const identity = JSON.stringify([event.spanId, event.caller, event.code?.replace(/R[qs]$/i, '')]);
+      if (event.kind === 'request') openSpans.set(identity, event);
+      else {
+        key = openSpans.get(identity) || event;
+        openSpans.delete(identity);
+      }
+    }
     if (!calls.has(key)) calls.set(key, { request: event.request, messages: [] });
     const call = calls.get(key);
     call.messages.push(event);
@@ -214,12 +253,33 @@ function summarize(id, events) {
   const start = events[0].time;
   const end = events.findLast(event => event.time != null)?.time;
   const state = issues.length ? 'error'
-    : integrations.every(call => call.complete) ? 'success' : 'partial';
+    : integrations.length && integrations.every(call => call.complete) ? 'success' : 'partial';
+  const traceId = events.find(e => e.traceId)?.traceId;
+  const spanIds = [...new Set(events.map(e => e.spanId).filter(Boolean))];
   return {
+    ...(traceId ? { traceId } : {}), ...(spanIds.length ? { spanIds } : {}),
     id, hasAsync, thread: events[0].thread || null, start, duration: start != null && end > start ? end - start : root?.duration ?? null,
-    code: main?.code || 'Exception', status: root?.status, state,
+    code: main?.code || (issues.length ? 'Exception' : 'Configuration'), status: root?.status, state,
     events, issues, integrations
   };
 }
 
-if (typeof module !== 'undefined') module.exports = { groupEvents };
+// A second view over the same indexed events. Keep the physical threads on
+// individual events, including when a span moves between workers.
+function summarizeTrace(group) {
+  const { records, events, traceId, spanId } = group;
+  const byTime = (a, b) => (a.time ?? Infinity) - (b.time ?? Infinity);
+  records.sort(byTime);
+  events.sort(byTime);
+  const threads = [...new Set(records.map(r => r.thread).filter(Boolean))];
+  const spanIds = [...new Set(records.map(r => r.spanId).filter(Boolean))];
+  const start = records[0].time;
+  const last = records.findLast(r => r.time != null)?.time;
+  const summary = events.length ? summarize(group.id, events, true) : { integrations: [], issues: [] };
+  const code = summary.integrations.length ? summary.code : records.find(r => r.component)?.component || (spanId ? 'Span' : 'Trace');
+  return { ...summary, ...group, code, start, duration: start != null && last != null ? last - start : null,
+    traceId, spanIds, threads, thread: threads.length === 1 ? threads[0] : null,
+    state: summary.issues.length ? 'error' : summary.integrations.length ? summary.state : 'partial' };
+}
+
+if (typeof module !== 'undefined') module.exports = { groupEvents, summarizeTrace };

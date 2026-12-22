@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { requestMetrics, formatLatency, formatTick, axisScale, endpointPath } = require('./metrics');
+const { requestMetrics, formatLatency, formatTick, axisScale, latencyTrend } = require('./metrics');
 
 const request = code => ({ kind: 'request', code });
 const response = (code, status = '200') => ({ kind: 'response', code, status });
@@ -13,20 +13,19 @@ const call = (caller, service, code, duration, options = {}) => ({
 });
 const flow = (...integrations) => ({ integrations });
 
-test('averages inbound requests by message code and endpoints by client URL path', () => {
+test('averages only inbound Client and MCC requests, excluding every downstream endpoint', () => {
   const flows = [
     flow(call('Client', 'Gateway', 'PmtHistoryRq', 800), call('Gateway', 'Wallet', 'GetTrxRq', 300, { clientUrl: 'http://sof-jboss:8080/CoreServices/SOFBusinessFacadeService' })),
     flow(call('Client', 'Gateway', 'PmtHistoryRq', 1000), call('Gateway', 'Wallet', 'GetTrxRq', 500, { clientUrl: 'http://sof-jboss:8080/CoreServices/SOFBusinessFacadeService?x=1' })),
     flow(call('MCC', 'Gateway', 'PmtHistoryRq', 1200))
   ];
   const { rows, totals } = requestMetrics(flows);
-  assert.deepEqual(rows.map(row => [row.kind, row.label, row.samples, row.average]), [
-    ['request', 'PmtHistoryRq', 3, 1000],
-    ['endpoint', '/CoreServices/SOFBusinessFacadeService', 2, 400]
+  assert.deepEqual(rows.map(row => [row.label, row.samples, row.average]), [
+    ['PmtHistoryRq', 3, 1000]
   ]);
-  assert.equal(totals.calls, 5);
-  assert.equal(totals.measured, 5);
-  assert.equal(totals.average, 760);
+  assert.equal(totals.calls, 3);
+  assert.equal(totals.measured, 3);
+  assert.equal(totals.average, 1000);
   assert.equal(totals.slowest.label, 'PmtHistoryRq');
 });
 
@@ -49,8 +48,8 @@ test('leaves calls without a response out of the average and counts them', () =>
   ];
   const { rows, totals } = requestMetrics(flows);
   assert.deepEqual(rows.map(row => [row.label, row.samples, row.average]), [['BillInqRq', 1, 200]]);
-  assert.equal(totals.unmeasured, 2);
-  assert.equal(totals.unmeasuredGroups, 1);
+  assert.equal(totals.unmeasured, 1);
+  assert.equal(totals.unmeasuredGroups, 0);
 });
 
 test('counts non-200 responses per group', () => {
@@ -95,10 +94,37 @@ test('rounds the axis above the slowest average', () => {
   assert.deepEqual(axisScale(0), { maximum: 1, ticks: [0, 1] });
 });
 
-test('reads the path from a logged client URL and ignores credentials', () => {
-  assert.equal(endpointPath('http://user:pass@host:8080/a/b?c=1#d'), '/a/b');
-  assert.equal(endpointPath('http://10.100.4.100:8313/EBPPRequest'), '/EBPPRequest');
-  assert.equal(endpointPath('http://host:8080/'), 'host:8080');
-  assert.equal(endpointPath(null), null);
-  assert.equal(endpointPath('not a url'), null);
+test('excludes internal calls even with the same code, and ignores response-only messages', () => {
+  const result = requestMetrics([
+    flow(call('Client', 'Gateway', 'FindRq', 200), call('Gateway', 'Wallet', 'FindRq', 5000, { status: '500' })),
+    flow({ caller: 'Client', messages: [response('OtherRs')], duration: null }),
+    flow({ caller: 'Client', messages: [request('PartialRq')], duration: null, status: '500' })
+  ]);
+  assert.equal(result.totals.calls, 2);
+  assert.equal(result.totals.unmeasuredGroups, 1);
+  assert.equal(result.totals.errors, 0);
+  assert.equal(result.totals.peak, 200);
+  assert.deepEqual(result.rows[0].records.map(record => record.index), [0]);
+});
+
+test('P95 uses the nearest rank on requests, weighting observations instead of group averages', () => {
+  const flows = Array.from({ length: 20 }, (_, i) =>
+    flow(call('Client', 'Gateway', i ? 'PayRq' : 'TestRq', i + 1)));
+  const { totals } = requestMetrics(flows);
+  assert.equal(totals.p95, 19);
+  assert.equal(totals.median, 11);
+  assert.deepEqual(axisScale(1).ticks, [0, 1]);
+  assert.equal(formatLatency(119999), '2 min');
+});
+
+test('trend buckets preserve gaps and timestamps, including zero, and handle unknown statuses', () => {
+  const trend = latencyTrend([{ time: 0, duration: 0, status: 200 }, { time: 5000, duration: 10, status: '500' },
+    { time: 5000, duration: 100 }, { time: null, duration: 300 }]);
+  assert.equal(trend[0].average, 0);
+  assert.equal(trend[0].errors, 0);
+  assert.equal(trend[1].average, null);
+  assert.equal(trend.at(-1).samples, 2);
+  assert.equal(trend.at(-1).known, 1);
+  assert.equal(trend.at(-1).errors, 1);
+  assert.equal(trend.at(-1).p95, 100);
 });

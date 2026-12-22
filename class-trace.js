@@ -133,11 +133,12 @@ function buildClassTrace(flow, file, text) {
     if (header || i === 0 || line !== numbers[i - 1] + 1) {
       if (record) addTraceEvidence(step, record, events);
       record = null;
-      if (header && header.thread !== flow.thread) continue;
-      const { name, method, activity, text } = traceOrigin(header?.message ?? raw);
+      if (header && !flow.scope && header.thread !== flow.thread) continue;
+      const { name: origin, method, activity, text } = traceOrigin(header?.message ?? raw);
+      const name = header?.component || origin;
       message = text;
-      if (!step || !name || step.name !== name || activity) {
-        step = { name, activity, time: header?.time, line, methods: [], records: [],
+      if (!step || !name || step.name !== name || activity || step.thread !== header?.thread || (flow.scope && step.spanId !== header?.trace?.spanId)) {
+        step = { name, activity, thread: header?.thread, spanId: header?.trace?.spanId, time: header?.time, line, methods: [], records: [],
           input: [], output: [], config: [], issues: [] };
         steps.push(step);
       }

@@ -173,11 +173,12 @@ async function issueContext(issue, flow, data) {
   if (file) {
     try {
       const read = data.readLog || window.logExplorer.readLog;
-      const text = await read(data.files.indexOf(file.source), data.flows.indexOf(flow));
+      const text = await read(data.files.indexOf(file.source), flow.logIndex ?? data.flows.indexOf(flow));
       const steps = buildClassTrace(flow, file, text);
       const index = steps.findIndex(s => s.issues.includes(issue));
       if (index >= 0) {
         for (const step of steps.slice(Math.max(index - 2, 0), index + 1)) {
+          if (flow.scope && step.thread !== issue.thread) continue;
           if (step.name) add('Class', [step.name, ...step.methods.slice(0, 3)].join('.'));
         }
         const record = steps[index].records.find(r => r.lines.some(l => l.line === ref.line));

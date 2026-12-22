@@ -29,7 +29,7 @@ function classFlowView(flow, session) {
     try {
       if (!file) throw new Error('Missing source');
       const read = session.readLog || window.logExplorer.readLog;
-      const text = await read(session.files.indexOf(file.source), session.flows.indexOf(flow));
+      const text = await read(session.files.indexOf(file.source), flow.logIndex ?? session.flows.indexOf(flow));
       if (run !== generation) return;
       if (typeof text !== 'string') throw new Error('Source unavailable');
       const steps = buildClassTrace(flow, file, text);
@@ -186,7 +186,7 @@ function renderTrace(steps, source, flow, tools, list) {
     const [glyph, tone] = step.issues.length ? ['CircleAlert', 'rose']
       : first ? ['LogIn', 'violet'] : last ? ['Flag', 'teal']
       : step.activity ? ['GitBranch', 'orange'] : /Connector|Handler|Client/.test(name) ? ['Cable', 'teal'] : ['Braces', 'blue'];
-    const detail = [step.activity, step.methods[0] && step.methods[0] + '()',
+    const detail = [flow.scope && step.thread, step.activity, step.methods[0] && step.methods[0] + '()',
       step.methods.length > 1 && '+' + (step.methods.length - 1) + ' more'].filter(Boolean);
     const heading = make('strong');
     for (const part of name.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=\.)/)) {
@@ -220,7 +220,7 @@ function renderTrace(steps, source, flow, tools, list) {
 function inspectClass(steps, index, source, flow, initial, navigate) {
   const step = steps[index];
   const name = step.name || 'Class not logged';
-  const content = openDrawer(name, [flow.thread, time(step.time), 'Line ' + step.line].filter(Boolean).join(' · '), 'Braces');
+  const content = openDrawer(name, [step.thread || flow.thread, step.spanId, time(step.time), 'Line ' + step.line].filter(Boolean).join(' · '), 'Braces');
   content.classList.add('class-inspector');
   const previous = iconButton('Previous step', 'ChevronLeft', () => navigate(index - 1));
   const next = iconButton('Next step', 'ChevronRight', () => navigate(index + 1));
@@ -237,7 +237,7 @@ function inspectClass(steps, index, source, flow, initial, navigate) {
   ]));
   for (const issue of step.issues) {
     const ref = issue.refs.find(r => r.source === source);
-    content.append(button(issue.code + ' · View issue at line ' + ref.line, () => openIssueLog(issue, ref), 'step-issue', 'CircleAlert'));
+    content.append(button(issue.code + ' · View issue at line ' + ref.line, () => openLogEvidence(issue, ref), 'step-issue', 'CircleAlert'));
   }
 
   const tabs = box('message-tabs');

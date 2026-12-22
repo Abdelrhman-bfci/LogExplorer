@@ -13,14 +13,97 @@ module.exports = async function smoke() {
   assert(find('#open') && typeof window.logExplorer?.openLogs === 'function' &&
     typeof window.logExplorer?.readPayload === 'function' && typeof window.logExplorer?.readLog === 'function', 'Preload API unavailable');
   assert(find('.flow[aria-pressed=true]') && find('.service-node'), 'Sample data missing');
+  // Cross-thread trace and span navigation share the same underlying log.
+  const base = selected;
+  const trace = session.traces.find(t => t.traceId === base.traceId);
+  const group = n => click('#grouping button:nth-child(' + n + ')');
+  group(2);
+  assert(selected === trace && selected.threads.length === 2 && find('.span-timeline') &&
+    document.querySelectorAll('.span-item').length === 5, 'Trace across workers');
+  click('#raw-toggle');
+  await waitFor('.CodeMirror');
+  assert(find('.CodeMirror').CodeMirror.getValue().includes('Saved audit record'), 'Trace includes second worker');
+  click('#raw-toggle');
+  click('.span-item:nth-child(5)');
+  assert(selected.spanId === '64d1cc27d0134a1d' && selected.thread === 'audit-worker-2' && find('.trace-records'),
+    'Navigate to a specific span with no business messages');
+  click('.trace-records [data-record="0"]');
+  await waitFor('.setting-target');
+  const spanText = find('.CodeMirror').CodeMirror.getValue();
+  assert(spanText.includes('Saved audit record') && !spanText.includes('PaymentAddRq'), 'Span isolates exact log lines');
+  click('.back-issues');
+  assert(find('.trace-records [data-record="0"]') === document.activeElement, 'Return to the selected trace record');
+  click('.correlation .trace-id-link button.link');
+  assert(selected === trace && find('.span-timeline'), 'Jump back to owning trace');
+  click('.tabs button:last-child');
+  click('.trace-records [data-record="0"]');
+  await waitFor('.setting-target');
+  click('#raw-toggle');
+  assert(find('.trace-records'), 'Raw switch returns to trace records');
+  group(3);
+  search.value = base.spanIds[1].toUpperCase();
+  search.dispatchEvent(new Event('input'));
+  assert(matches.length === 1 && selected.spanId === base.spanIds[1], 'Search spans by ID');
+  click('#dashboard');
+  assert(find('.stat-value').textContent === String(requestMetrics(session.flows).totals.measured), 'Grouping never duplicates dashboard measurements');
+  click('#dashboard');
+  group(1);
+  assert(selected === base && !rawMode, 'Return to the same thread flow');
+  search.value = base.traceId;
+  search.dispatchEvent(new Event('input'));
+  assert(matches.length === 1 && matches[0] === base, 'Search thread flows by trace ID');
+  resetFilters();
   click('#raw-toggle');
   await wait(30);
   const log = find('.CodeMirror').CodeMirror;
   const payment = log.getValue();
   assert(payment.includes('PaymentAddRq') && payment.includes('PaymentAddRs') &&
-    payment.includes('ConnectionMode=ASYNC') && !payment.includes('BalanceInqRq') && !payment.includes('DebitRevRq'), 'Only the selected request');
+    payment.includes('ConnectionMode=ASYNC') && !payment.includes('Saved audit record') && !payment.includes('BalanceInqRq') && !payment.includes('DebitRevRq'), 'Only the selected request');
   assert(find('.request-start')?.textContent.includes('PaymentAddRq'), 'Current request is highlighted');
   assert(Number(find('.request-start').dataset.line) === selected.events[0].refs[0].line, 'Original line numbers');
+  const savedZoom = localStorage.getItem('logZoom');
+  click('.log-expand');
+  await waitFor('.log-fullscreen');
+  assert(find('.log-fullscreen .CodeMirror').CodeMirror === log && log.getValue() === payment, 'Full screen keeps the same request');
+  click('[aria-label="Increase log text size"]');
+  assert(find('.zoom-reset').textContent === '110%', 'Log zoom');
+  click('.zoom-reset');
+  if (savedZoom == null) localStorage.removeItem('logZoom');
+  else localStorage.setItem('logZoom', savedZoom);
+  const rawRows = payment.split('\n');
+  const docRow = rawRows.findIndex(line => line.includes('<soap:Envelope'));
+  log.setSelection({ line: docRow, ch: rawRows[docRow].indexOf('<soap:Envelope') }, { line: docRow, ch: rawRows[docRow].length });
+  const selectedXml = log.getSelection();
+  click('.log-mode button:last-child');
+  assert(find('.log-xml-bar select').length === 1 && log.getValue().includes('\n  <soap:Body>\n'), 'Pretty print selection');
+  click('.log-mode button:first-child');
+  assert(log.getValue() === payment && log.getSelection() === selectedXml, 'Restore original document and selection');
+  log.setCursor(0, 0);
+  click('.log-mode button:last-child');
+  assert(find('.log-xml-bar select').length === 4 && find('.log-xml-bar select').value === '0' &&
+    log.getValue().includes('ConnectionMode=ASYNC') && log.getValue().includes('RiskCheckRs'), 'Format all XML within the complete log');
+  const firstXml = log.getCursor().line;
+  assert(log.getLine(firstXml).startsWith('<soap:Envelope') && find('.CodeMirror .cm-tag'), 'Jump to highlighted XML');
+  log.foldCode(firstXml);
+  assert(find('.CodeMirror-foldmarker'), 'Fold XML');
+  click('#find-log');
+  const xmlQuery = find('.find-bar input');
+  xmlQuery.value = 'MOBILE';
+  xmlQuery.dispatchEvent(new Event('input'));
+  await waitFor('.log-match');
+  assert(!find('.CodeMirror-foldmarker'), 'Reveal a search result inside folded XML');
+  click('.find-bar [aria-label="Close search"]');
+  click('[aria-label="Next XML document"]');
+  const secondLine = log.getCursor().line;
+  assert(secondLine > firstXml && log.getLine(secondLine).startsWith('<soap:Envelope'), 'Navigate XML documents');
+  click('.log-mode button:first-child');
+  assert(log.getValue() === payment && log.getLine(log.getCursor().line).includes('<soap:Envelope'), 'Return to the original payload line');
+  click('.log-expand');
+  await wait(70);
+  assert(!find('.log-fullscreen') && find('.CodeMirror').CodeMirror === log, 'Exit full screen');
+  const xmlTest = formatLogXml('Body: <x>\n<a>123</a><b><![CDATA[line 1\nline 2]]></b>\n</x>\nend');
+  assert(xmlTest.rows.join(',') === '0,0,1,1,2,3,4' && xmlTest.text.endsWith('</x>\nend'), 'Multiline XML maps to original rows');
+  assert(!formatLogXml('<x>&missing;</x>').blocks.length && !formatLogXml('<!DOCTYPE x><x/>').blocks.length, 'Do not format invalid XML or DTDs');
   click('#find-log');
   const logQuery = find('.find-bar input');
   logQuery.value = 'DebitRevRq';
@@ -123,8 +206,23 @@ module.exports = async function smoke() {
   click('#detail .panel-head .segments button:nth-child(2)');
   assert(find('#detail .timing-row') && find('#detail .slowest'), 'Timeline');
   click('.tabs button:nth-child(2)');
+  click('.config-tools button');
+  assert(!find('.config-group[open]'), 'Collapse groups');
+  click('.config-tools button');
+  const configSearch = find('.config-tools input');
+  configSearch.value = 'ConnectionMode ' + settingLine;
+  configSearch.dispatchEvent(new Event('input'));
+  assert(document.querySelectorAll('.setting').length === 1, 'Search configuration by field and source line');
   click('.setting summary');
-  assert(find('.setting[open] .details'), 'Configuration evidence');
+  await waitFor('.setting[open] .details');
+  click('.setting .issue-source');
+  await waitFor('.setting-target');
+  assert(find('.setting-target').dataset.line === settingLine && find('.setting-target').textContent.includes('ConnectionMode'), 'Open configuration source');
+  click('.log-mode button:last-child');
+  click('.config-location .issue-location');
+  assert(find('.setting-target').dataset.line === settingLine, 'Configuration source after XML formatting');
+  click('.config-location .back-issues');
+  assert(find('.setting[open] summary') === document.activeElement && find('.config-tools input').value === configSearch.value, 'Return to filtered configuration');
   click('.tabs button:nth-child(3)');
   assert(find('tbody .link'), 'Integrations');
   click('.tabs button:nth-child(5)');
@@ -144,6 +242,9 @@ module.exports = async function smoke() {
   };
   cards()[exception].querySelector('.issue-source').click();
   await waitFor('.issue-target');
+  assertIssue(exception);
+  click('.log-mode button:last-child');
+  click('.issue-location');
   assertIssue(exception);
   click('.jump-log');
   click('.issue-location');
@@ -182,22 +283,61 @@ module.exports = async function smoke() {
   assert(chartRows()[0].querySelector('.dash-name strong').textContent === metrics.rows[0].label &&
     chartRows()[0].querySelector('.dash-value').textContent === formatLatency(metrics.rows[0].average), 'Slowest average first');
   assert(chartRows().every(row => /^n=\d+$/.test(row.querySelector('.count').textContent)), 'Each row carries its sample count');
-  click('.dash-actions .segments button:nth-child(3)');
-  assert(chartRows().length === metrics.rows.filter(row => row.kind === 'endpoint').length &&
-    chartRows().every(row => row.querySelector('.dash-kind').classList.contains('is-endpoint')), 'Endpoint filter');
-  click('.dash-actions .segments button:nth-child(2)');
+  assert(!find('#dashboard-view .dash-kind') && !/Endpoints|\bAll\b/.test(find('#dashboard-view').textContent) &&
+    find('.stat-value').textContent === String(flows.filter(f => f.integrations.some(c => c.caller === 'Client' && c.duration != null)).length), 'Only inbound requests');
+  const interval = metrics.trend.find(bucket => bucket.samples);
+  click('.trend-point');
+  assert(document.querySelectorAll('#drawer tbody tr').length === interval.samples, 'Interval requests');
+  click('#drawer tbody .link');
+  const slowest = interval.records.reduce((a, b) => a.duration >= b.duration ? a : b);
+  assert(selected === flows[slowest.index] && !rawMode && activeTab === 'Events', 'Open exact request from interval');
+  click('#dashboard');
+  click('.dash-panel .segments button:nth-child(2)');
+  assert(chartRows()[0].querySelector('.dash-value').textContent === formatLatency(Math.max(...metrics.rows.map(r => r.p95))), 'Rank by P95');
+  const requestSearch = find('.dash-table input');
+  requestSearch.value = 'no-such-code';
+  requestSearch.dispatchEvent(new Event('input'));
+  assert(find('.breakdown .empty'), 'Search for request code');
+  requestSearch.value = '';
+  requestSearch.dispatchEvent(new Event('input'));
+  click('.dash-failed');
+  assert(document.querySelectorAll('.breakdown tbody tr').length === metrics.rows.filter(r => r.errors).length, 'Only codes with non-200 statuses');
+  click('.dash-failed');
+  click('.breakdown th:first-child button');
+  assert(find('.breakdown th[aria-sort=ascending]') && find('.breakdown tbody .link').textContent === 'AccountInqRq', 'Sort request codes');
   const requestLabel = chartRows()[0].querySelector('.dash-name strong').textContent;
   chartRows()[0].click();
-  assert(!document.body.classList.contains('dashboard') && search.value === requestLabel && matches.length, 'Open a request in the flow list');
+  assert(!document.body.classList.contains('dashboard') && search.value === requestLabel && matches.length === metrics.rows.find(r => r.label === requestLabel).samples, 'Open a request in the flow list');
   search.value = '';
   search.dispatchEvent(new Event('input'));
   renderDashboard(find('#dashboard-view'), requestMetrics([]), {
-    filter: 'all', onFilter() {}, onOpen() {}, onClose() {}, onOpenLogs() {}
+    onOpen() {}, onClose() {}, onOpenLogs() {}
   });
   assert(find('#dashboard-view .empty strong') && !find('#dashboard-view .dash-row'), 'Empty dashboard');
   const single = requestMetrics([{ integrations: [{ caller: 'Client', service: 'Gateway', code: 'OnlyRq', duration: 120, status: '200', messages: [{ kind: 'request', code: 'OnlyRq' }] }] }]);
-  renderDashboard(find('#dashboard-view'), single, { filter: 'all', onFilter() {}, onOpen() {}, onClose() {}, onOpenLogs() {} });
+  renderDashboard(find('#dashboard-view'), single, { onOpen() {}, onClose() {}, onOpenLogs() {} });
   assert(document.querySelectorAll('#dashboard-view .dash-row').length === 1 &&
     find('#dashboard-view .dash-value').textContent === '120 ms', 'Single request chart');
+
+  const traceOnly = await analyzeSources([
+    new Blob(['2026-12-17T12:00:00Z INFO [a] trace_id=' + base.traceId + ' span_id=' + base.spanIds[0] + ' start']),
+    new Blob([JSON.stringify({ message: 'audit entry', traceId: base.traceId, spanId: base.spanIds[1], thread: 'b',
+      timestamp: '2026-12-17T12:00:01Z', parentSpanId: base.spanIds[0] })])
+  ], ['gateway.log', 'audit.log']);
+  setSession({ ...traceOnly.data, readLog: traceOnly.readLog });
+  assert(selected.scope === 'trace' && find('#grouping button').disabled && activeTab === 'Records',
+    'Open trace-only logs without EJB markers');
+  click('.trace-records [data-record="1"]');
+  await waitFor('.setting-target');
+  assert(find('.CodeMirror').CodeMirror.getValue().includes('audit entry'), 'Trace record selects the right file');
+  click('.back-issues');
+  click('.span-item:nth-child(2)');
+  click('.correlation .row:nth-child(2) .trace-id-link button.link');
+  assert(selected.spanId === base.spanIds[0] && selected.thread === 'a', 'Parent span navigation');
+  const untagged = await analyzeSources([new Blob(['ordinary log without trace context'])], ['plain.log']);
+  setSession({ ...untagged.data, readLog: untagged.readLog });
+  await waitFor('.CodeMirror');
+  assert(find('#grouping').hidden && find('.CodeMirror').CodeMirror.getValue().startsWith('ordinary log'),
+    'Plain logs retain full source fallback');
   return true;
 };

@@ -19,7 +19,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { groupReq
 else globalThis.groupRequestAsync = groupRequestAsync;
 function addRequestAsync(flow, area) {
   const wanted = new Set(flow.events.filter(e => !e.inferred && e.request).map(e => e.request));
-  const groups = groupRequestAsync(flows, wanted);
+  const groups = groupRequestAsync(session.flows, wanted);
   if (!groups.length) return area.append(empty('No explicit request IDs', 'No linked request was observed.', 'Link2'));
   area.append(make('p', 'Explicit pairs across all loaded flows. Select an Async UID to open its flow.', 'note'));
   for (const group of groups) {
@@ -27,8 +27,8 @@ function addRequestAsync(flow, area) {
     section.append(box('pair-title', icon('Fingerprint'), make('strong', 'Request UID'), make('code', group.request), copyButton(group.request)));
     if (!group.pairs.length) section.append(make('p', 'No explicit Async UID observed.', 'note'));
     for (const pair of group.pairs) {
-      const target = flows[pair.index];
-      const link = button(pair.id, () => selectFlow(target), 'link', 'CornerDownRight');
+      const target = session.flows[pair.index];
+      const link = button(pair.id, () => flow.scope ? switchGroup('thread', target) : selectFlow(target), 'link', 'CornerDownRight');
       const caption = make('span', [target.code, time(target.start), target.thread].filter(Boolean).join(' · '), 'muted');
       if (flow === target) link.setAttribute('aria-current', 'true');
       const evidence = make('details', null, 'evidence');

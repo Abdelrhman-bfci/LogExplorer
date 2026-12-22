@@ -23,7 +23,10 @@ function sampleSession() {
     const id = uuid();
     const thread = 'default task-' + (16 + n % 5);
     function emit(event, offset) {
-      events.push({ source, thread, time: start + offset, async: id, ...event });
+      const traceId = id.replaceAll('-', '');
+      const spanId = event.request.replaceAll('-', '').slice(0, 16);
+      const parentSpanId = id === event.request ? undefined : traceId.slice(0, 16);
+      events.push({ source, thread, time: start + offset, async: id, traceId, spanId, parentSpanId, ...event });
     }
     function call(service, operation, offset, length, format, root = false) {
       const request = root ? id : uuid();
@@ -80,7 +83,9 @@ function sampleSession() {
       Gateway: 'GatewayFacade'
     })[component] || 'RequestValidationTask';
     const method = name.endsWith('Task') ? 'execute' : name.endsWith('Connector') ? 'sendMessage' : 'process';
-    const head = level => stamp + e.thread + '  ' + name + ' ' + level + ' ' + name + ' ' + method + ' ';
+    const context = '[trace_id=' + e.traceId + ' span_id=' + e.spanId +
+      (e.parentSpanId ? ' parent_span_id=' + e.parentSpanId : '') + '] ';
+    const head = level => stamp + e.thread + '  ' + context + name + ' ' + level + ' ' + name + ' ' + method + ' ';
     e.line = lines.length + 1;
     if (e.kind === 'config') {
       lines.push(head('FINE') + (e.description || e.category) + ' ' + e.name + '=' + e.value);
@@ -110,9 +115,21 @@ function sampleSession() {
     const end = last.payload?.line || last.refs[0].line;
     flow.logRanges = [{ source, ranges: [{ line: first, last: end }] }];
   }
+  const bodies = indexBodies(flows);
+  // A second worker shares the trace without joining the thread-scoped request.
+  const root = flows[0];
+  lines.push('[12/17/26 14:32:08:480 GMT+0200] audit-worker-2  [trace_id=' + root.traceId +
+    ' span_id=64d1cc27d0134a1d parent_span_id=' + root.spanIds[0] + '] AuditWriter INFO AuditWriter complete Saved audit record');
+  const records = [];
+  lines.forEach((text, i) => {
+    const h = logHeader(text);
+    if (h) records.push({ line: i + 1, time: h.time, thread: h.thread, component: h.message.split(' ')[0], ...h.trace });
+  });
+  const views = traceViews(flows, new Map([[source, { records, count: lines.length }]]));
+  const all = [...flows, ...views.traces, ...views.spans];
   const readLog = (index, flowIndex) => {
-    const range = flows[flowIndex]?.logRanges[index]?.ranges[0];
-    return range ? lines.slice(range.line - 1, range.last).join('\n') + '\n' : null;
+    const ranges = all[flowIndex]?.logRanges[index]?.ranges;
+    return ranges?.map(r => lines.slice(r.line - 1, r.last).join('\n') + '\n').join('') ?? null;
   };
-  return { flows, files: [source], sample: true, stats: {}, bodies: indexBodies(flows), readLog };
+  return { flows, ...views, files: [source], sample: true, stats: {}, bodies, readLog };
 }
