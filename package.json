@@ -6,6 +6,8 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "build:win": "node scripts/build-windows.mjs",
+    "build:win:no-cursor": "node scripts/build-windows.mjs --no-cursor",
     "test": "node --test",
     "smoke": "electron . --smoke-test",
     "smoke:fixes": "electron smoke-fixes.js",

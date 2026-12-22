@@ -3,7 +3,8 @@ const { app, BrowserWindow, dialog, ipcMain, safeStorage } = require('electron')
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
 const { analyzeFiles } = require('./analyze');
-const { createFixes } = require('./issue-fixes');
+const flags = require('./build-flags');
+const fixesModule = flags.cursor ? require('./issue-fixes') : null;
 const { createLogHistory } = require('./log-history');
 const sessions = new WeakMap();
 const loading = new WeakSet();
@@ -14,7 +15,10 @@ const fixes = new WeakMap();
 const appURL = pathToFileURL(index).href;
 const appFrame = (sender, frame) => frame === sender.mainFrame && frame?.url === appURL;
 
-ipcMain.handle('issue-fix', async ({ sender, senderFrame }, action, data) => {
+// The renderer asks for the build flags once, before it builds any view.
+ipcMain.on('build-flags', event => { event.returnValue = { cursor: flags.cursor }; });
+
+if (fixesModule) ipcMain.handle('issue-fix', async ({ sender, senderFrame }, action, data) => {
   if (!appFrame(sender, senderFrame)) return { error: 'Invalid window.' };
   const service = fixes.get(sender);
   try {
@@ -79,15 +83,17 @@ function createWindow() {
       ...(smoke ? { partition: 'smoke' } : {})
     }
   });
-  const service = createFixes({
-    directory: app.getPath('userData'), storage: safeStorage,
-    async chooseFolder() {
-      const result = await dialog.showOpenDialog(win, { title: 'Select a local Git repository', properties: ['openDirectory'] });
-      return result.filePaths[0];
-    }
-  });
-  fixes.set(win.webContents, service);
-  win.webContents.once('destroyed', () => service.cancel());
+  if (fixesModule) {
+    const service = fixesModule.createFixes({
+      directory: app.getPath('userData'), storage: safeStorage,
+      async chooseFolder() {
+        const result = await dialog.showOpenDialog(win, { title: 'Select a local Git repository', properties: ['openDirectory'] });
+        return result.filePaths[0];
+      }
+    });
+    fixes.set(win.webContents, service);
+    win.webContents.once('destroyed', () => service.cancel());
+  }
   win.loadFile(index);
 }
 
