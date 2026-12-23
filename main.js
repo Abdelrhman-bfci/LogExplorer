@@ -2,7 +2,7 @@
 const { app, BrowserWindow, dialog, ipcMain, safeStorage } = require('electron');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
-const { analyzeFiles } = require('./analyze');
+const { analyzeFiles, mergeFiles } = require('./analyze');
 const { createFixes } = require('./issue-fixes');
 const { createLogHistory } = require('./log-history');
 const sessions = new WeakMap();
@@ -18,7 +18,8 @@ ipcMain.handle('issue-fix', async ({ sender, senderFrame }, action, data) => {
   if (!appFrame(sender, senderFrame)) return { error: 'Invalid window.' };
   const service = fixes.get(sender);
   try {
-    if (action === 'cancel') service.cancel();
+    if (action === 'cancel') service.cancel('solve');
+    else if (action === 'stopChat') service.cancel('chat');
     else return { value: await service.execute(action, data) };
     return {};
   } catch (error) {
@@ -37,7 +38,7 @@ ipcMain.handle('log-history', async ({ sender, senderFrame }, action, value) => 
   } catch (error) { return { error: error.message }; }
 });
 
-ipcMain.handle('open-logs', async ({ sender, senderFrame }, id) => {
+ipcMain.handle('open-logs', async ({ sender, senderFrame }, id, append) => {
   if (!appFrame(sender, senderFrame)) return { error: 'Invalid window.' };
   if (smoke && id === 'startup') return null;
   if (loading.has(sender)) return { error: 'Another log is opening.' };
@@ -46,9 +47,14 @@ ipcMain.handle('open-logs', async ({ sender, senderFrame }, id) => {
     let files;
     if (id === undefined) {
       const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(sender),
-        { title: 'Open log files', properties: ['openFile', 'multiSelections'] });
+        { title: append ? 'Add logs to this session' : 'Open log files', properties: ['openFile', 'multiSelections'] });
       if (result.canceled || !result.filePaths.length) return null;
       files = result.filePaths;
+      if (append) {
+        const current = sessions.get(sender)?.files || [];
+        files = mergeFiles(current, files);
+        if (files.length === current.length) return { error: 'These files are already open.' };
+      }
     } else {
       files = await history.resolve(id);
       if (!files) return null;
@@ -59,7 +65,7 @@ ipcMain.handle('open-logs', async ({ sender, senderFrame }, id) => {
     const { data, bodies, readLog } = parsed;
     try { data.historyId = await history.record(files); }
     catch (error) { data.historyWarning = error.message; }
-    sessions.set(sender, { bodies, readLog });
+    sessions.set(sender, { bodies, readLog, files });
     return data;
   } catch (error) { return { error: error.message }; }
   finally { loading.delete(sender); }

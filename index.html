@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="node_modules/codemirror/addon/fold/foldgutter.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="fix-view.css">
+  <link rel="stylesheet" href="investigate.css">
 </head>
 <body>
   <header class="app-bar">
@@ -63,6 +64,7 @@
     <section id="detail" aria-label="Flow details"></section>
     <section id="dashboard-view" aria-label="Response time dashboard" tabindex="-1" hidden></section>
   </main>
+  <dialog id="comparison" aria-labelledby="compare-title"></dialog>
   <dialog id="drawer" aria-labelledby="drawer-title"></dialog>
   <dialog id="expanded" aria-label="Expanded flow diagram"></dialog>
   <div id="notice" role="status" hidden></div>
@@ -88,10 +90,14 @@
   <script src="inspector.js"></script>
   <script src="log-xml.js"></script>
   <script src="log-view.js"></script>
+  <script src="model-picker.js"></script>
   <script src="fix-view.js"></script>
   <script src="history-view.js"></script>
   <script src="dashboard-view.js"></script>
   <script src="trace-view.js"></script>
+  <script src="comparison.js"></script>
+  <script src="compare-view.js"></script>
+  <script src="chat-view.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

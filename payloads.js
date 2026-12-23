@@ -66,13 +66,21 @@ function bodyIdentity(body) {
 // current in-memory session. Never persist payloads or include them in search.
 function indexBodies(flows) {
   const bodies = new Map();
+  // Identical bodies share a session-local ID. Comparison can distinguish
+  // text changes without passing the full payload through the renderer.
+  const ids = new Map(), valueIds = new Map();
+  const normalize = typeof module !== 'undefined' ? require('./comparison').metadata : comparison.metadata;
   for (const flow of flows) {
     for (const event of flow.events) {
       if (!event.payload) continue;
       const { raw, ...meta } = event.payload;
-      const id = bodies.size;
-      bodies.set(id, raw);
-      event.payload = { ...meta, id };
+      if (!ids.has(raw)) {
+        const key = normalize(raw).key;
+        if (!valueIds.has(key)) valueIds.set(key, valueIds.size);
+        ids.set(raw, { id: bodies.size, valueId: valueIds.get(key) });
+        bodies.set(bodies.size, raw);
+      }
+      event.payload = { ...meta, ...ids.get(raw) };
     }
   }
   return bodies;

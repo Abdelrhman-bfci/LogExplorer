@@ -27,9 +27,10 @@ git('add', 'MessageProcessor.java', 'Internal.java');
 git('commit', '-m', 'Initial');
 dialog.showOpenDialog = async () => ({ filePaths: [repo] });
 const adapter = require('./cursor-agent');
-adapter.listModels = async () => ['composer-2.5'];
+adapter.listModels = async () => [{ id:'composer-2.5', displayName:'Composer' }, { id:'test-fix', displayName:'Test fix model' }];
 let release;
-adapter.solveWithCursor = async ({ context, original, apiKey }) => {
+adapter.solveWithCursor = async ({ context, original, apiKey, model }) => {
+  assert.equal(model, 'test-fix');
   assert.ok(context.includes('ServiceUnavailableException') && context.includes('MessageProcessor.java:84') && context.includes('GatewayFacade'));
   assert.ok(!context.includes('UID') && !context.includes('https') && !context.includes('amount') && !context.includes('example-key'));
   assert.equal(apiKey, 'example-key');
@@ -84,11 +85,16 @@ app.on('browser-window-created', (_e, win) => {
         }`);
       await js('press(".fix-group .text-btn")');
       await waitFor('!!one(".fix-repo")');
-      await js(`one('#fix-api-key').value = 'example-key'; press('.fix-group .link:last-child:not([hidden])')`);
-      await waitFor('one("#cursor-models").children.length === 1');
+      await js("one('#fix-api-key').value = 'example-key'; press('#fix-model')");
+      await waitFor('one("#cursor-models").children.length === 2');
+      await js("press('.model-option')");
       await capture('cursor-settings');
       await js('press(".fix-footer .primary")');
       await waitFor('!!one("#fix-issue-context")');
+      await js("press('.model-trigger')");
+      await waitFor('one("#cursor-models").children.length === 2');
+      await js("press('.model-option:last-child')");
+      await waitFor('one(".model-trigger").textContent.includes("Test fix model")');
       await js('press(".fix-files summary")');
       await waitFor('!!one(".fix-paths input")');
       await js(`press('.fix-paths input[aria-label="Internal.java"]');

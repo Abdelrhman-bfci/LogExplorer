@@ -10,4 +10,15 @@ async function analyzeFiles(files) {
   return analyzeSources(blobs, sources);
 }
 
-module.exports = { analyzeFiles };
+// Keep the original order so duplicate basenames keep their source labels.
+// Only combine paths from native pickers in the same window.
+function mergeFiles(current, picked) {
+  const names = new Map();
+  for (const file of [...current, ...picked]) {
+    const id = process.platform === 'win32' ? file.toLowerCase() : file;
+    if (!names.has(id)) names.set(id, file);
+  }
+  return [...names.values()];
+}
+
+module.exports = { analyzeFiles, mergeFiles };

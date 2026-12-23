@@ -1,6 +1,6 @@
 # Flowline Log Explorer
 
-Flowline is an Electron viewer for EJB gateway and integration logs. Log exploration runs offline. An optional Cursor integration can propose code changes for a selected issue. It groups messages by thread, UID and incoming request, and links the service graph, timing information, configuration and event payloads.
+Flowline is an Electron viewer for EJB gateway and integration logs. Log exploration runs offline. Compare two flows locally, ask Cursor about selected evidence or request a proposed code change for an issue. It groups messages by thread, UID and incoming request, and links the service graph, timing information, configuration and event payloads.
 
 ## Run from source
 
@@ -19,7 +19,7 @@ With Node.js 22.13.0 or later and npm installed, open **Command Prompt** in the 
 
 ```cmd
 npm ci
-npx --yes @electron/packager@20.3.1 . Flowline --platform=win32 --arch=x64 --out=dist-electron --overwrite --asar.unpackDir="**/sdk-win32-x64" --ignore="[.]log$|^/[.]temp|^/[.]env|[.]test[.]js$|^/smoke-(fixes|history)[.]js$"
+npx --yes @electron/packager@20.3.1 . Flowline --platform=win32 --arch=x64 --out=dist-electron --overwrite --asar.unpackDir="**/sdk-win32-x64" --ignore="[.]log$|^/[.]temp|^/[.]env|[.]test[.]js$|^/smoke-(fixes|history|compare)[.]js$"
 ```
 
 The first build downloads Electron for Windows. The command excludes `.log` files and replaces any previous build in `dist-electron\Flowline-win32-x64`.
@@ -70,6 +70,29 @@ To share the app, zip the entire `Flowline-win32-x64` folder. Extract it on the 
 | `Enter` / `Shift Enter` | Next or previous search result |
 | `Esc` | Close search, exit full screen or close the active inspector |
 
+## Compare two flows
+
+1. Open a request and select **Compare** next to the bookmark. It becomes flow A. In the sample, try the first two PaymentAdd flows.
+2. Search for flow B by its Async UID, request UID, thread, operation, trace, span or source file. Search terms can be combined. The picker lists matching operations first and shows the original worker, timestamp and source for each result.
+3. If the other flow is in a different file, choose **Add logs**. The app re-reads the original files with the new ones and filters candidates to the added sources. Use **All files** to search across the merged session. You can also add logs from the file name menu. **Open logs** replaces the session. The sample stays separate from your files.
+4. **Values & logic** is the default. It highlights changed payload values, routes, responses, decisions, settings and missing or reordered calls. The app ignores recognized log timestamps, worker names, correlation IDs and measured timings when classifying differences. Durations remain visible. Choose **All differences** to include these fields and see **B − A** for each call. Swap A and B to reverse the comparison or choose **Change** to replace either side.
+5. Turn on **Differences only** to hide unchanged rows. Expand an event to compare formatted XML or JSON, highlight **Changed lines only** or copy either body. The event filter checks source text, so whitespace differences may disappear after formatting.
+6. Choose **Original log** to align the original source lines for the two selected flows. Pick the source on each side if a flow spans files. The gutters show physical line numbers. Red marks the old value, green marks the new one, and hatching shows where a step is missing. Use the arrows to visit changes or expand the view for more space. **Raw log** on a flow card opens its individual viewer.
+
+The original comparison keeps both source texts intact. It matches lines using recognized execution metadata fields, including JBoss and MCC headers, Request UID, Async UID, RqUID, AsyncRqUID, trace ID and span ID. Unknown formats can still show incidental differences. A timeout setting or an amount remains a value. To verify a result, use **All differences**. Line endings are ignored in both modes.
+
+Matching uses the operation, route and occurrence in source order, so different IDs can be compared. Event matching also includes the direction. Step numbers show the original position on each side. Unmatched rows show **Only A** or **Only B**. For very long bodies, formatting differences may be compared by line position to limit memory use. File merging never modifies the source logs. The combined selection appears in **History**.
+
+## Ask Cursor about logs
+
+Select **Ask Cursor** on a single flow or inside a comparison. Set up a Cursor API key and model in **Settings**. Chat needs no Git repository. Open **Review context** to edit or clear the summary before sending. Suggested questions only fill the input. Click **Send** or press Ctrl/⌘ + Enter to contact Cursor. Use **Stop** to cancel, **New chat** to clear the current conversation, or ask a follow-up.
+
+The model dropdown is also available next to **Settings** in chat and above the context in **Solve with Cursor**. Opening or refreshing it requests the model list from Cursor without sending logs or source files. Search by name or ID, use the arrow keys and Enter, or enter a custom ID if the catalog is unavailable. Selections made in chat or on the Solve screen are saved immediately on this device for future questions and fixes.
+
+The default summary includes operations, status codes, timings, issue types, Java locations when available and setting names. It omits raw logs, payloads, configuration values, request identifiers, file names and client URLs. Review the text before sharing. Cursor receives your question, the editable summary and up to four previous turns. Cursor usage may be billed. Chat runs with an empty workspace and no tools. It cannot apply a fix. Verify answers against the original logs.
+
+Conversations are separate for each flow and ordered pair. Opening or merging files clears them. The SDK uses a temporary directory for each question that Flowline removes when the request ends. Chat is separate from **Solve with Cursor**, which can use source files you approve.
+
 ## Follow OpenTelemetry traces
 
 When a file contains a valid trace ID, a grouping switch appears above the search box. Try **Trace ID** on the sample payment to follow the request from the gateway to the audit worker.
@@ -114,7 +137,7 @@ If an older Windows build reports `Cannot find module 'zod/v4'`, close Flowline 
 
 1. Install Git on PATH and open a trusted project in Git. Check out the base branch you want. Commit or stash local changes, including untracked files. Set your Git author identity and authenticate with your remote if you intend to push.
 2. Open **Cursor** in the top bar. Select **Choose folder**, pick your EJB repository, then choose a push remote or **Local commits only**. Confirm the folder, branch and commit shown.
-3. Enter a Cursor API key, or set `CURSOR_API_KEY` before starting Flowline. When OS encryption is available, **Remember API key on this device** is on by default. Save once and leave the key field blank to reuse it. Uncheck this option and save to keep the key only for the current session. If encryption is unavailable, keys stay in memory for the session. **Remove key** clears the stored or session key. An environment variable remains available until you remove it outside the app. **Test key & load models** contacts Cursor to list available model IDs. Save your settings.
+3. Enter a Cursor API key, or set `CURSOR_API_KEY` before starting Flowline. When OS encryption is available, **Remember API key on this device** is on by default. Save once and leave the key field blank to reuse it. Uncheck this option and save to keep the key only for the current session. If encryption is unavailable, keys stay in memory for the session. **Remove key** clears the stored or session key. An environment variable remains available until you remove it outside the app. Open the **Model** dropdown to fetch models for this key. Search by display name or ID, then select a result and save your settings.
 4. Open **Issues → Solve with Cursor** on an exception or failed response. Check the editable evidence and expand the source file count to exclude files. Filtering alone leaves the selection unchanged. Review the selected files for secrets. Choose a new branch, defaulting to `codex/fix-…`, or explicitly select **Current branch**.
 5. Select **Solve with Cursor** in the drawer to start the request. You can cancel it or close the drawer and reopen it from the top bar. If Cursor has insufficient evidence, it can return advice without a patch.
 6. Review each file in the diff and edit the commit message. **Discard** leaves your working tree untouched. Approve the diff and select **Apply & commit locally** to switch to the chosen branch and commit the changes. If a Git hook rejects the commit, the changes stay staged for inspection. The app does not automatically run the project tests.
@@ -151,6 +174,7 @@ npm test
 npm run smoke
 npm run smoke:fixes
 npm run smoke:history
+npm run smoke:compare
 ```
 
 The Node tests cover parsing, thread and request boundaries, original source lines, message matching, JSON formatting and response time averages. The Electron smoke test exercises the sample session, graph, inspector, XML and JSON views, payload search, timing, filters, detail tabs and the response time dashboard.
@@ -158,3 +182,5 @@ The Node tests cover parsing, thread and request boundaries, original source lin
 The issue tests require Git. They use synthetic evidence, a simulated Cursor response and disposable local Git repositories, including a local bare remote. They do not call Cursor or push to a hosted remote.
 
 The history smoke test launches Electron twice with a temporary user profile. It verifies reopening a group, updated files, missing files, saved view preferences and clearing history.
+
+The comparison smoke test uses synthetic files with the same name in separate folders and a simulated Cursor provider. It checks file merging, value and logic filtering, original source highlights, XML and JSON, model selection, follow-ups, cancellation and separation between conversations.

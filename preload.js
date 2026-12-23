@@ -7,6 +7,7 @@ async function logAction(channel, ...args) {
 }
 contextBridge.exposeInMainWorld('logExplorer', {
   openLogs: () => logAction('open-logs'),
+  addLogs: () => logAction('open-logs', undefined, true),
   reopenLogs: id => logAction('open-logs', id),
   logHistory: () => logAction('log-history', 'list'),
   removeHistory: id => logAction('log-history', 'remove', id),

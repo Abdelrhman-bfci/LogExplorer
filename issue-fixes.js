@@ -9,7 +9,7 @@ const cursor = require('./cursor-agent');
 // in the main process. The renderer supplies neither shell commands nor patches.
 function createFixes({ directory, storage, chooseFolder, provider = cursor, envKey = process.env.CURSOR_API_KEY }) {
   const file = path.join(directory, 'cursor-settings.json');
-  let settings, sessionKey, candidate, plan, busy = false, cancel;
+  let settings, sessionKey, candidate, plan, busy, cancel;
 
   async function load() {
     if (!settings) {
@@ -45,10 +45,10 @@ function createFixes({ directory, storage, chooseFolder, provider = cursor, envK
     await fs.rename(file + '.tmp', file);
     settings = next;
   }
-  async function config() {
+  async function config(includeRepo = true) {
     const { root, model, cipher, remote } = await load();
     let repo, warning;
-    if (root) {
+    if (root && includeRepo) {
       try { repo = publicRepo(await inspectRepo(root)); }
       catch (error) { warning = error.message; }
     }
@@ -56,14 +56,17 @@ function createFixes({ directory, storage, chooseFolder, provider = cursor, envK
     return { repo, warning, keySource, model, remote, remember: settings.remember !== false,
       canRemember: await canRemember() };
   }
+  function checkModel(model) {
+    if (typeof model !== 'string' || !/^[\w./:-]{1,160}$/.test(model)) throw new Error('Enter a valid Cursor model ID.');
+  }
   async function save({ root, apiKey, remember, model, remote }) {
     await load();
-    if (!root || root !== settings.root && root !== candidate) throw new Error('Choose a local Git repository.');
-    const repo = await inspectRepo(root);
-    if (remote && !repo.remotes.some(r => r.name === remote)) throw new Error('Choose an available Git remote.');
-    if (!/^[\w./:-]{1,160}$/.test(model)) throw new Error('Enter a valid Cursor model ID.');
+    if (root && root !== settings.root && root !== candidate) throw new Error('Choose a local Git repository.');
+    const repo = root ? await inspectRepo(root) : null;
+    if (remote && !repo?.remotes.some(r => r.name === remote)) throw new Error('Choose an available Git remote.');
+    checkModel(model);
     const keep = remember ?? settings.remember ?? true;
-    const next = { root: repo.root, model, remote, cipher: settings.cipher, remember: keep };
+    const next = { root: repo?.root || settings.root, model, remote: repo ? remote : settings.remote, cipher: settings.cipher, remember: keep };
     // A user can move their existing key between session and encrypted
     // storage without exposing it to the renderer or retyping it.
     let value = apiKey?.trim() || sessionKey;
@@ -76,8 +79,8 @@ function createFixes({ directory, storage, chooseFolder, provider = cursor, envK
     await persist(next);
     sessionKey = next.cipher ? null : value;
     candidate = null;
-    plan = null;
-    return config();
+    if (repo) plan = null;
+    return config(Boolean(repo));
   }
   async function prepare() {
     const { root, model } = await load();
@@ -111,8 +114,29 @@ function createFixes({ directory, storage, chooseFolder, provider = cursor, envK
       throw error;
     }
   }
+  async function chat({ context, history = [], question }) {
+    const valid = (text, max) => typeof text === 'string' && text.length <= max;
+    if (!valid(question, 3000) || !question.trim() || !valid(context, 12000) ||
+        !Array.isArray(history) || history.length > 4 ||
+        history.some(t => !valid(t?.question, 3000) || !valid(t?.answer, 12000))) {
+      throw new Error('Check the length of your question and flow context.');
+    }
+    const { model } = await load();
+    const apiKey = await key();
+    const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(120000)]);
+    try {
+      signal.throwIfAborted();
+      const answer = await provider.askCursor({ model, apiKey, signal, question, context,
+        history: history.map(({ question, answer }) => ({ question, answer })) });
+      signal.throwIfAborted();
+      return answer;
+    } catch (error) {
+      if (signal.aborted) throw new Error(cancel.signal.aborted ? 'Question cancelled.' : 'Cursor timed out. Try a shorter question.');
+      throw error;
+    }
+  }
   const actions = {
-    config, save, prepare, solve,
+    config: () => config(), chatConfig: () => config(false), save, prepare, solve, chat,
     async choose() {
       const folder = await chooseFolder();
       if (!folder) return null;
@@ -123,6 +147,12 @@ function createFixes({ directory, storage, chooseFolder, provider = cursor, envK
     async models({ apiKey }) {
       await load();
       return provider.listModels(await key(apiKey));
+    },
+    async setModel({ model, id }) {
+      checkModel(model);
+      if (id && (plan?.id !== id || plan.diff)) throw new Error('This preview expired. Reopen the issue.');
+      await persist({ ...await load(), model });
+      if (id) plan.model = model;
     },
     async forget() {
       await load();
@@ -145,14 +175,14 @@ function createFixes({ directory, storage, chooseFolder, provider = cursor, envK
   return {
     async execute(action, data = {}) {
       if (!Object.hasOwn(actions, action)) throw new Error('Unknown issue action.');
-      if (busy) throw new Error('An issue action is already in progress.');
+      if (busy) throw new Error('A Cursor action is already in progress.');
       if (['commit', 'push', 'solve', 'discard'].includes(action) && (!plan || data.id !== plan.id)) throw new Error('This preview expired. Reopen the issue.');
-      busy = true;
-      if (action === 'solve') cancel = new AbortController();
+      busy = action;
+      if (action === 'solve' || action === 'chat') cancel = new AbortController();
       try { return await actions[action](data); }
       finally { busy = false; cancel = null; }
     },
-    cancel() { cancel?.abort(); }
+    cancel(action) { if (!action || action === busy) cancel?.abort(); }
   };
 }
 module.exports = { createFixes };

@@ -67,11 +67,12 @@ function fixProgress(stage) {
   return steps;
 }
 
-async function cursorSettings(draft) {
-  const content = fixPanel('Cursor settings', 'Repository, remote and model are saved on this device', 'Settings2');
+async function cursorSettings(draft, back) {
+  const content = fixPanel('Cursor settings', back ? 'Chat uses the same key and model as issue fixes' :
+    'Repository, remote and model are saved on this device', 'Settings2');
   content.append(make('p', 'Reading settings…'));
   let settings;
-  try { settings = await fixAction('config'); }
+  try { settings = await fixAction(back ? 'chatConfig' : 'config'); }
   catch (error) { content.replaceChildren(); return fixError(content, error); }
   if (!content.isConnected) return;
   const { model, keySource, canRemember, warning } = settings;
@@ -91,7 +92,7 @@ async function cursorSettings(draft) {
     finally { choose.disabled = false; }
   }, 'text-btn', 'FolderOpen');
   function renderRepo() {
-    preview.replaceChildren(repo ? repoSummary(repo) : fixNote(warning || 'Choose the local repository that contains the affected EJB code.', 'blue', 'FolderGit2'));
+    preview.replaceChildren(repo ? repoSummary(repo) : fixNote(warning || 'A repository is optional for chat. Choose the EJB project to enable issue fixes.', 'blue', 'FolderGit2'));
     destination.replaceChildren();
     for (const { name, label } of repo?.remotes || []) destination.add(new Option(name + '  ·  ' + label, name));
     destination.add(new Option('Local commits only', ''));
@@ -107,34 +108,24 @@ async function cursorSettings(draft) {
   const remember = fixInput('Remember key', '', 'checkbox');
   remember.checked = canRemember && settings.remember;
   const forget = button('Remove key', async () => {
-    try { await fixAction('forget'); cursorSettings(draft); }
+    try { await fixAction('forget'); cursorSettings(draft, back); }
     catch (error) { fixError(content, error); }
   }, 'link');
   forget.hidden = !['Session', 'Saved'].includes(keySource);
-  const modelId = fixInput('Cursor model', model);
-  const options = make('datalist');
-  options.id = 'cursor-models';
-  modelId.setAttribute('list', options.id);
-  const load = button('Test key & load models', async () => {
-    load.disabled = true;
-    try {
-      const ids = await fixAction('models', { apiKey: apiKey.value });
-      options.replaceChildren(...ids.map(id => new Option(id, id)));
-      if (ids.length && !ids.includes(modelId.value)) modelId.value = ids[0];
-      content.querySelector('.fix-alert')?.remove();
-      load.replaceChildren(icon('Check', 14), ids.length + (ids.length === 1 ? ' model available' : ' models available'));
-    } catch (error) { fixError(content, error); }
-    finally { load.disabled = false; }
-  }, 'link', 'RefreshCw');
-  load.title = 'Contact Cursor to list models. No issue or project files are included.';
-  const save = button(draft ? 'Save & continue' : 'Save settings', async () => {
+  const picker = cursorModelPicker(model, { keyField: apiKey });
+  picker.trigger.id = 'fix-model';
+  const modelLabel = make('label', 'Model');
+  modelLabel.htmlFor = picker.trigger.id;
+  const save = button(draft || back ? 'Save & continue' : 'Save settings', async () => {
     save.disabled = true;
     try {
-      if (draft && !keySource && !apiKey.value.trim()) throw new Error('Add a Cursor API key to continue.');
-      const saved = await fixAction('save', { apiKey: apiKey.value, remember: canRemember ? remember.checked : undefined, root: repo?.root,
-        model: modelId.value.trim(), remote: destination.value });
+      if ((draft || back) && !keySource && !apiKey.value.trim()) throw new Error('Add a Cursor API key to continue.');
+      if (draft && !repo) throw new Error('Choose the EJB repository to solve this issue.');
+      const saved = await fixAction('save', { apiKey: apiKey.value, remember: canRemember ? remember.checked : undefined, root: back ? undefined : repo?.root,
+        model: picker.value, remote: back ? undefined : destination.value });
       apiKey.value = '';
       if (!content.isConnected) return;
+      if (back) return back();
       if (draft) return prepareIssue(draft);
       byId('drawer').close();
       notice(saved.keySource === 'Session' ? 'Settings saved. The API key is available for this session only.' : 'Cursor settings saved on this device');
@@ -149,9 +140,10 @@ async function cursorSettings(draft) {
       fixField('API key', apiKey, forget),
       canRemember ? checkLine(remember, 'Remember API key on this device using OS encryption') :
         make('p', 'Encrypted storage is unavailable. A new key lasts for this session.'),
-      fixField('Model ID', modelId, load), options),
-    fixNote('Log analysis stays local. Testing a key contacts Cursor. Solving shares the issue context and source files you approve. Cursor usage may be billed.', 'blue', 'ShieldCheck'),
-    fixFooter(button('Cancel', () => byId('drawer').close(), 'text-btn'), box('spacer'), save));
+      box('fix-field', modelLabel, picker.host)),
+    fixNote('Opening the model list contacts Cursor. Chat sends the reviewed context and conversation. Solving also shares approved source files. Cursor usage may be billed.', 'blue', 'ShieldCheck'),
+    fixFooter(button('Cancel', back || (() => byId('drawer').close()), 'text-btn'), box('spacer'), save));
+  if (back) content.firstChild.remove();
 }
 
 // Build an editable evidence preview from the matching thread. Never include
@@ -329,7 +321,9 @@ function solveScreen(draft) {
   solve.disabled = preview.dirty;
   content.append(fixProgress(0), repoSummary(preview));
   if (preview.dirty) content.append(fixNote('Commit or stash local changes before solving. Reopen this issue to refresh.', 'partial', 'CircleAlert'));
-  const evidence = fixField('Issue context', context, make('span', (draft.sample ? 'Sample issue · ' : '') + preview.model, 'muted'));
+  const picker = cursorModelPicker(preview.model, { plan: preview });
+  const evidence = fixField('Issue context', context, picker.host);
+  if (draft.sample) evidence.append(make('span', 'Sample issue', 'muted'));
   if (draft.issue.statusMessage) {
     const add = button('Include status message', () => {
       context.value = (context.value + '\nStatus message · ' + draft.issue.statusMessage).slice(0, context.maxLength);

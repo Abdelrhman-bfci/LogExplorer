@@ -60,12 +60,14 @@ function setDashboard(open) {
 
 function setSession(result) {
   releaseLogView();
+  clearFlowChats();
+  lastComparison = null;
   session = result;
   setGrouping(result.traces?.length && !result.flows.some(f => f.integrations.length) ? 'trace' : 'thread');
   for (const flow of [...result.flows, ...(result.traces || []), ...(result.spans || [])]) {
-    const fields = [flow.id, flow.code, flow.status, flow.state, flow.thread, flow.traceId, ...(flow.spanIds || []), ...(flow.threads || [])];
+    const fields = [flow.id, flow.code, flow.status, flow.state, flow.thread, flow.traceId, ...(flow.spanIds || []), ...(flow.threads || []), ...comparison.sourceNames(flow)];
     for (const r of flow.records || []) fields.push(r.component, r.parentSpanId);
-    for (const e of flow.events) fields.push(e.code, e.service, e.request, e.status, e.statusMessage, e.sender, e.receiver, e.clientUrl, e.exceptionId);
+    for (const e of flow.events) fields.push(e.code, e.service, e.request, e.async, e.status, e.statusMessage, e.sender, e.receiver, e.clientUrl, e.exceptionId);
     flow.searchable = [...new Set(fields)].join(' ').toLowerCase();
   }
   byId('sample').hidden = !result.sample;
@@ -182,8 +184,10 @@ function overview(flow) {
   const next = iconButton('Next flow (↓)', 'ChevronDown', () => choose(index + 1));
   prev.disabled = index <= 0;
   next.disabled = index === matches.length - 1;
-  const actions = box('flow-actions', mark, box('nav-buttons', prev, next));
-  const idLabel = flow.scope ? groupLabels[flow.scope] : flow.id === flow.traceId ? 'Trace ID' : flow.hasAsync ? 'Async UID' : 'Request UID';
+  const compare = button('Compare', () => openComparison(flow), 'compare-trigger', 'GitCompareArrows');
+  compare.title = 'Compare two flows';
+  const actions = box('flow-actions', compare, chatButton(flow), mark, box('nav-buttons', prev, next));
+  const idLabel = flowIdLabel(flow);
   const uid = box('meta-id', make('span', idLabel), make('code', flow.id), copyButton(flow.id, 'Copy ' + idLabel));
   uid.querySelector('code').title = flow.id;
   const toggle = button('Raw log', () => {
@@ -334,7 +338,11 @@ byId('source').onclick = () => {
   for (const file of session.files) content.append(box('filename', icon('FileText'), file));
   content.append(detailsGrid([['Thread flows', session.flows.length], ['Traces', session.traces?.length || 0],
     ['Spans', session.spans?.length || 0], ['Unlinked exceptions', session.stats.unlinked || 0], ['Unlinked settings', session.stats.unlinkedConfig || 0]]));
-  content.append(make('p', 'Logs are parsed locally. Solving an issue shares the context you approve and selected source code with Cursor. Check for sensitive values before sharing or copying.'));
+  content.append(make('p', 'Logs are parsed locally. Cursor chat sends your message, conversation and reviewed context. Solving an issue also shares the source files you approve.'));
+  if (!session.sample) {
+    const error = make('p', '', 'add-log-error');
+    content.append(button('Add logs to session', () => addLogFiles(error), 'text-btn', 'FilePlus2'), error);
+  }
   if (window.logExplorer?.logHistory) content.append(button('Recent logs', showLogHistory, 'text-btn', 'History'));
   if (!session.sample) content.append(button('Show sample data', () => {
     byId('drawer').close();
@@ -354,7 +362,7 @@ byId('theme').onclick = () => {
   theme(document.documentElement.dataset.theme !== 'dark');
   localStorage.setItem('theme', document.documentElement.dataset.theme);
 };
-async function openLogs(load, panel) {
+async function openLogs(load, panel, after) {
   const open = byId('open');
   if (open.disabled) return;
   open.disabled = byId('history').disabled = byId('source').disabled = true;
@@ -365,11 +373,12 @@ async function openLogs(load, panel) {
       for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
       closeRail();
       setSession(result);
+      after?.(result);
     }
     if (result?.historyWarning) notice(result.historyWarning);
     else byId('notice').hidden = true;
   } catch (error) {
-    if (panel?.isConnected && byId('drawer').open) {
+    if (panel?.isConnected && panel.closest('dialog[open]')) {
       byId('notice').hidden = true;
       panel.textContent = error.message;
     } else notice('Could not open logs. ' + error.message);
@@ -381,15 +390,30 @@ byId('open').onclick = () => {
   if (window.logExplorer) openLogs(() => window.logExplorer.openLogs());
   else byId('file-input').click();
 };
+async function browserLogs(files) {
+  const sources = uniqueSources(files.map(file => file.name));
+  const { data, bodies, readLog } = await analyzeSources(files, sources);
+  return { ...data, bodies, readLog, inputs: files };
+}
+function addLogFiles(error, resume) {
+  const original = selected;
+  const after = () => {
+    const mode = original?.scope || 'thread';
+    const retained = comparison.restore(original, groupList(mode));
+    if (retained) switchGroup(mode, retained);
+    resume?.();
+  };
+  if (window.logExplorer) return openLogs(() => window.logExplorer.addLogs(), error, after);
+  const picker = make('input');
+  picker.type = 'file';
+  picker.multiple = true;
+  picker.onchange = () => openLogs(() => browserLogs([...(session.inputs || []), ...picker.files]), error, after);
+  picker.click();
+}
 byId('file-input').onchange = e => {
   const files = [...e.target.files];
   e.target.value = '';
-  if (!files.length) return;
-  openLogs(async () => {
-    const sources = uniqueSources(files.map(file => file.name));
-    const { data, bodies, readLog } = await analyzeSources(files, sources);
-    return { ...data, bodies, readLog };
-  });
+  if (files.length) openLogs(() => browserLogs(files));
 };
 document.addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]')) {
