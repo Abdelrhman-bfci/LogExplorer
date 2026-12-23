@@ -19,7 +19,7 @@ function openComparison(initial, other, addedSources) {
   let picking = b ? null : 'B';
   let tab = 'calls', changedOnly = false;
   const sources = new Map();
-  let valuesOnly = true;
+  let valuesOnly = true, formatXml = false;
   const wrap = box('compare-wrap');
   const close = iconButton('Close comparison', 'X', () => compareDialog.close());
   const title = make('h2', 'Compare flows');
@@ -151,7 +151,7 @@ function openComparison(initial, other, addedSources) {
     const filter = make('input');
     filter.type = 'checkbox';
     filter.checked = changedOnly;
-    let filterOriginal;
+    let original;
     const focus = selectBox([['values','Values & logic'], ['all','All differences']], valuesOnly ? 'values' : 'all', choice => {
       valuesOnly = choice === 'values';
       report = comparison.data(a, b, valuesOnly);
@@ -160,10 +160,16 @@ function openComparison(initial, other, addedSources) {
     focus.title = 'Values & logic ignores recognized execution times, worker names and correlation IDs';
     filter.onchange = () => {
       changedOnly = filter.checked;
-      if (tab === 'original') filterOriginal();
+      if (tab === 'original') original.filter();
       else render();
     };
-    summary.append(box('spacer'), focus, checkLine(filter, 'Differences only'));
+    const format = selectBox([['raw', 'Raw', 'FileText'], ['xml', 'Format XML', 'CodeXml']], formatXml ? 'xml' : 'raw', mode => {
+      formatXml = mode === 'xml';
+      original?.format(formatXml);
+    });
+    format.classList.add('original-mode');
+    format.title = 'Switch both logs between original text and indented XML';
+    summary.append(box('spacer'), focus, format, checkLine(filter, 'Differences only'));
     const kinds = [['calls', 'Calls', 'Workflow'], ['events', 'Events', 'List'],
       ['settings', 'Configuration', 'SlidersHorizontal'], ['issues', 'Issues', 'CircleAlert'],
       ['original', 'Original log', 'FileDiff']];
@@ -175,15 +181,17 @@ function openComparison(initial, other, addedSources) {
     content.append(summary, tabs, area);
     function render() {
       [...tabs.children].forEach((button, i) => pressed(button, kinds[i][0] === tab));
+      focus.hidden = tab === 'original';
+      format.hidden = !focus.hidden;
       area.scrollTop = 0;
       area.replaceChildren();
       if (tab === 'original') {
         const host = box('original-diff');
         area.append(host);
-        filterOriginal = renderOriginalDiff(a, b, host, sources, filter, () => valuesOnly);
+        original = renderOriginalDiff(a, b, host, sources, filter, formatXml);
         return;
       }
-      filterOriginal = null;
+      original = null;
       const rows = report[tab].filter(row => !changedOnly || row.change !== 'Same');
       if (!rows.length) return area.append(empty(changedOnly ? 'No differences in this view' : 'No records in this view',
         changedOnly ? 'Clear Differences only to see all rows.' : 'Check another tab or open the raw logs.', 'ListChecks'));
@@ -206,20 +214,22 @@ function openComparison(initial, other, addedSources) {
 }
 
 function comparedText({a, b}, changed, valuesOnly) {
-  const parts = changed && a && b ? comparison.inlineDiff(a.text, b.text, valuesOnly && a, valuesOnly && b) : null;
+  const parts = changed ? comparison.inlineDiff(a?.text ?? '', b?.text ?? '', valuesOnly && a, valuesOnly && b) : null;
   return [a,b].map((line,i) => {
     const code = make('code');
-    if (parts) parts[i].forEach((text, j) => code.append(j % 2 ? make('mark', text) : text));
+    if (parts) parts[i].forEach((text, j) => code.append(j % 2 && text.trim() ? make('mark', text) : text));
     else code.textContent = line?.text || '';
     return code;
   });
 }
 
-function renderOriginalDiff(a, b, host, sources, changedOnly, valuesOnly) {
+function renderOriginalDiff(a, b, host, sources, changedOnly, formatXml) {
   const files = box('original-files');
   const pane = box('original-lines');
   const controls = box('row original-tools');
-  const hint = make('span', '', 'muted');
+  const hint = make('span', 'Ignoring timestamps, task IDs and correlation IDs', 'muted');
+  const xmlStatus = make('span', '', 'xml-status');
+  xmlStatus.setAttribute('role', 'status');
   const counter = make('strong', '');
   counter.setAttribute('aria-live', 'polite');
   const prev = iconButton('Previous difference', 'ChevronUp', () => jump(-1));
@@ -234,9 +244,9 @@ function renderOriginalDiff(a, b, host, sources, changedOnly, valuesOnly) {
     full.title = on ? 'Restore log comparison' : 'Expand log comparison';
     full.setAttribute('aria-label', full.title);
   });
-  controls.append(hint, box('spacer'), paging, counter, prev, next, full);
+  controls.append(hint, xmlStatus, box('spacer'), paging, counter, prev, next, full);
   host.append(controls, files, pane);
-  let request = 0, all, rows, changes, start, cursor;
+  let request = 0, inputs, all, rows, changes, start, cursor;
   const size = 200;
 
   for (const [flow, side] of [[a, 'A'], [b, 'B']]) {
@@ -255,43 +265,80 @@ function renderOriginalDiff(a, b, host, sources, changedOnly, valuesOnly) {
     const reader = session.readLog || window.logExplorer.readLog;
     const text = await reader(session.files.indexOf(file.source), flow.logIndex ?? session.flows.indexOf(flow));
     if (typeof text !== 'string') throw new Error('Source unavailable');
-    return comparison.originalLines(text, sourceLineNumbers(file.ranges), flow.thread);
+    return { text, numbers: sourceLineNumbers(file.ranges), thread: flow.thread };
   }
   async function load() {
     const run = ++request;
-    all = null;
+    inputs = all = null;
+    xmlStatus.textContent = '';
     prev.disabled = next.disabled = paging.hidden = true;
     counter.textContent = 'Reading source lines…';
     pane.replaceChildren();
     try {
       const pair = await Promise.all([read(a), read(b)]);
       if (!host.isConnected || run !== request) return;
-      all = comparison.originalDiff(...pair);
-      filterRows();
+      inputs = pair;
+      format(formatXml);
     } catch {
       if (!host.isConnected || run !== request) return;
       counter.textContent = 'Source unavailable';
       pane.replaceChildren(empty('Could not read both logs', 'Check the selected files or reopen them if they changed.', 'FileWarning'));
     }
   }
-  function different(row) {
-    return row.different && !(valuesOnly() && row.metadataOnly);
+  function format(xml) {
+    formatXml = xml;
+    if (!inputs) return;
+    // Formatting a compact payload can create hundreds of extra rows. Use
+    // the original file position to restore the selected change or viewport.
+    const active = all && cursor >= 0;
+    const top = pane.getBoundingClientRect().top;
+    const visible = all && [...pane.children].findIndex(el => el.getBoundingClientRect().bottom > top);
+    const anchor = all && rows[active ? changes[cursor] : start + Math.max(0, visible)];
+    const pair = inputs.map(input => comparison.originalView(input, xml ? formatLogXml : null));
+    xmlStatus.textContent = '';
+    if (xml) {
+      const skipped = pair[0].skipped + pair[1].skipped;
+      xmlStatus.textContent = pair.some(view => view.count)
+        ? 'XML formatted · A ' + pair[0].count + ' · B ' + pair[1].count : 'No complete XML found';
+      if (skipped) xmlStatus.textContent += ' · ' + skipped + ' left raw';
+    }
+    all = comparison.originalDiff(pair[0].lines, pair[1].lines);
+    filterRows(anchor, active);
   }
-  function filterRows() {
-    hint.textContent = valuesOnly() ? 'Ignoring execution times, threads and correlation IDs' : 'Comparing every character in the original lines';
+  function different(row) {
+    return row.different && !row.metadataOnly;
+  }
+  function filterRows(anchor, active) {
+    if (!all) return;
     rows = changedOnly.checked ? all.filter(different) : all;
     changes = [];
     rows.forEach((row, i) => { if (different(row)) changes.push(i); });
     prev.disabled = next.disabled = changes.length === 0;
     paging.hidden = rows.length <= size;
-    page(0);
+    const side = anchor?.a ? 'a' : 'b';
+    const line = anchor?.[side]?.line;
+    if (!line) return page(0);
+    if (active) {
+      const change = changes.findIndex(i => rows[i][side]?.line === line);
+      if (change >= 0) {
+        page(Math.floor(changes[change] / size) * size);
+        return showChange(change);
+      }
+    }
+    const index = rows.findIndex(row => row[side]?.line >= line);
+    if (index < 0) return page(0);
+    page(Math.floor(index / size) * size);
+    pane.children[index-start].scrollIntoView({ block: 'start' });
   }
   function jump(step) {
     if (cursor < 0) {
       const index = changes.findIndex(n => n >= start);
       cursor = (index < 0 ? changes.length : index) - (step > 0 ? 1 : 0);
     }
-    cursor = (cursor + step + changes.length) % changes.length;
+    showChange((cursor + step + changes.length) % changes.length);
+  }
+  function showChange(index) {
+    cursor = index;
     const n = changes[cursor];
     if (n < start || n >= start + size) page(Math.floor(n / size) * size, cursor);
     pane.querySelector('.current')?.classList.remove('current');
@@ -313,10 +360,10 @@ function renderOriginalDiff(a, b, host, sources, changedOnly, valuesOnly) {
     for (const row of rows.slice(start, start + size)) {
       const changed = different(row);
       const item = box('original-row' + (changed ? ' different' : ''));
-      const pair = comparedText(row, changed, valuesOnly());
+      const pair = comparedText(row, changed, true);
       for (const [i, line] of [row.a, row.b].entries()) {
         if (!line) { item.append(box('original-gap')); continue; }
-        const sign = changed ? (i ? '+ ' : '− ') : '';
+        const sign = !row.a || !row.b ? (i ? '+ ' : '− ') : '';
         const number = make('span', sign + line.line, 'original-number');
         number.title = sources.get(i ? b : a) + ':' + line.line;
         item.append(box('original-cell', number, pair[i]));
@@ -325,7 +372,7 @@ function renderOriginalDiff(a, b, host, sources, changedOnly, valuesOnly) {
     }
   }
   load();
-  return () => { if (all) filterRows(); };
+  return { filter: filterRows, format };
 }
 
 function comparisonRow(kind, { a, b, i, j, change }, valuesOnly) {

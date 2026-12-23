@@ -74,8 +74,7 @@
 .compare-code-line { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
 .compare-code-line code { white-space: pre-wrap; padding: 2px 10px; min-height: 22px; }
 .compare-code-line code + code { border-left: 1px solid var(--line); }
-.compare-code-line.different code:first-child { --change: var(--red); background: var(--red-bg); }
-.compare-code-line.different code:last-child { --change: var(--green); background: var(--green-bg); }
+.compare-code-line code, .original-cell, .original-gap { background: var(--surface); }
 .add-log-error:not(:empty) { padding: 10px 20px; color: var(--red); background: var(--red-bg); }
 
 /* Both original log columns share one scroll area and physical line gutters. */
@@ -85,6 +84,7 @@
 .original-tools { padding: 8px var(--gap); gap: 6px; flex-wrap: wrap; }
 .original-tools .icon-btn { width: 29px; height: 29px; }
 .original-tools strong { margin-inline: 8px; font-variant-numeric: tabular-nums; }
+.xml-status:not(:empty) { color: var(--accent); background: var(--accent-bg); border-radius: 6px; margin-left: 6px; padding: 4px 8px; font-weight: 530; }
 .original-files, .original-row { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
 .original-files { background: var(--subtle); border-block: 1px solid var(--line); }
 .original-files .row { padding: 8px var(--gap); }
@@ -97,11 +97,10 @@
 .original-cell { display: flex; padding: 6px 12px 6px 0; gap: 12px; font: 12px/1.55 var(--mono); }
 .original-number { flex: none; min-width: 62px; color: var(--muted); text-align: right; padding-inline: 6px 10px; user-select: none; border-right: 1px solid var(--line); white-space: pre; }
 .original-cell code { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; font: inherit; }
-.original-gap { background: repeating-linear-gradient(135deg, var(--subtle) 0 5px, var(--line) 5px 6px); }
-.different .original-cell:first-child { background: var(--red-bg); --change: var(--red); }
-.different .original-cell:last-child { background: var(--green-bg); --change: var(--green); }
-.different .original-number { color: var(--change); font-weight: 600; }
-.compare-code mark, .original-cell mark { color: var(--ink); background: color-mix(in srgb, var(--change) 24%, transparent); border-radius: 2px; font-weight: 600; }
+.compare-code mark, .original-cell mark {
+  color: var(--ink); background: color-mix(in srgb, #ffbe32 40%, var(--surface));
+  box-shadow: inset 0 -1px 0 var(--amber); border-radius: 3px; font-weight: 600;
+}
 
 /* Cursor conversations */
 #drawer:has(.chat-panel) { width: min(560px, 95vw); }

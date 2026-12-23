@@ -166,7 +166,7 @@ const comparison = (() => {
   // Strip only known execution metadata for alignment. Keep the original
   // substrings so inline marks never alter or hide the text on either side.
   const stamp = /^\s*(?:\[\d{1,2}\/\d{1,2}\/\d{2,4} \d\d?:\d\d:\d\d[.:]\d+ [^\]]+\]|\d\d?-[A-Za-z]{3}-\d{4} \d\d:\d\d:\d\d\.\d+|\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)?)/;
-  const field = String.raw`(?:request[._ -]?u?id|(?:async|exception)[._ -]?(?:rq)?u?id|rqUID|traceparent|trace[._ -]?id|(?:parent[._ -]?)?span[._ -]?id|thread(?:[._ -]?(?:name|id))?|@?timestamp|timeUnixNano)`;
+  const field = String.raw`(?:request[._ -]?u?id|(?:async|exception)[._ -]?(?:rq)?u?id|rqUID|traceparent|trace[._ -]?id|(?:parent[._ -]?)?span[._ -]?id|thread(?:[._ -]?(?:name|id))?|task[._ -]?id|@?timestamp|timeUnixNano)`;
   const pairs = new RegExp(String.raw`(\b` + field + String.raw`["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[\w.+:-]+)`, 'gi');
   const tags = new RegExp(String.raw`(<(?:[\w.-]+:)?` + field + String.raw`>\s*)([^<\r\n]+)`, 'gi');
   const timing = /(\b(?:elapsed(?:Time)?|duration|execution time|response time|time taken|took)\s*[:=]?\s*)(\d+(?:\.\d+)?\s*(?:ms|milliseconds?|seconds?|s)\b)/gi;
@@ -178,7 +178,12 @@ const comparison = (() => {
       ranges.push([0,header.length]);
       const rest = text.slice(header.length);
       const mcc = /^\s+\w+\s+\[([^\]]+)\]\s+([\w-]+)/.exec(rest);
-      if (mcc && /^\s*\d\d?-/.test(header)) {
+      // A trace can move to a different worker, and the separator after a
+      // JBoss task varies. Read the task from this record, not the flow.
+      const task = /^\s+\(?(?:default\s+)?task[- ]\d+\)?(?:\s+|$)/i.exec(rest);
+      if (task) {
+        ranges[0][1] += task[0].length;
+      } else if (mcc && /^\s*\d\d?-/.test(header)) {
         const from = header.length + mcc[0].indexOf('[') + 1;
         const to = header.length + mcc[0].length;
         ranges.push([from,from + mcc[1].length], [to - mcc[2].length,to]);
@@ -216,6 +221,18 @@ const comparison = (() => {
     if (numbers && lines.length !== numbers.length) throw new Error('Source line count changed');
     return lines.map((text, i) => ({ text, line: numbers?.[i] ?? i + 1, ...metadata(text, thread) }));
   }
+  // The XML formatter maps each display row to an input row. Translate it
+  // through the request's sparse source lines, including a final blank line.
+  function originalView({ text, numbers, thread }, format) {
+    const result = format?.(text.replace(/\r\n?/g, '\n'));
+    const count = result?.blocks.length || 0;
+    if (count) {
+      text = result.text;
+      const rows = text.endsWith('\n') ? result.rows.slice(0,-1) : result.rows;
+      numbers = rows.map(i => numbers[i]);
+    }
+    return { lines: originalLines(text, numbers, thread), count, skipped: result?.skipped || 0 };
+  }
   function originalDiff(left, right) {
     let i = 0, j = 0;
     const shape = key => key.replace(/(>\s*)[^><]+(?=<\/)/g, '$1#')
@@ -243,14 +260,27 @@ const comparison = (() => {
     });
   }
   function inlineParts(a, b) {
+    // On very long lines, first remove the common edges. An XML envelope
+    // can have several small changes separated by thousands of equal tokens.
+    let prefix = '', suffix = '';
     if (a.length + b.length > 16000) {
       let start = 0, end = 0;
       while (start < a.length && a[start] === b[start]) start++;
       while (end < Math.min(a.length, b.length) - start && a.at(-1-end) === b.at(-1-end)) end++;
-      return [a,b].map(t => [t.slice(0,start), t.slice(start,t.length-end), t.slice(t.length-end)]);
+      // Keep the complete numeric value together (e.g. 200 and 500).
+      if (/\d/.test(a[start]) || /\d/.test(b[start])) {
+        while (start > 0 && /\d/.test(a[start-1])) start--;
+      }
+      if (/\d/.test(a.at(-1-end)) || /\d/.test(b.at(-1-end))) {
+        while (end > 0 && /\d/.test(a.at(-end))) end--;
+      }
+      prefix = a.slice(0,start);
+      suffix = a.slice(a.length-end);
+      a = a.slice(start,a.length-end);
+      b = b.slice(start,b.length-end);
     }
-    const tokens = t => t.match(/[\p{L}\p{N}_]+|\s+|./gu) || [];
-    const result = [[''], ['']];
+    const result = [[prefix], [prefix]];
+    const tokens = t => a && b ? t.match(/[\p{L}\p{N}_]+|\s+|./gu) || [] : t.match(/[^\0]+|\0/g) || [];
     for (const pair of diffPairs(tokens(a), tokens(b), 40000)) {
       const changed = pair[0] !== pair[1];
       pair.forEach((token, side) => {
@@ -260,8 +290,14 @@ const comparison = (() => {
         parts[parts.length - 1] += token;
       });
     }
+    if (suffix) {
+      for (const parts of result) {
+        if (parts.length % 2 === 0) parts.push('');
+        parts[parts.length-1] += suffix;
+      }
+    }
     return result;
   }
-  return { data, context, restore, elapsed, diffLines, metadata, originalLines, originalDiff, inlineDiff, sourceNames, operation };
+  return { data, context, restore, elapsed, diffLines, metadata, originalLines, originalView, originalDiff, inlineDiff, sourceNames, operation };
 })();
 if (typeof module !== 'undefined') module.exports = comparison;

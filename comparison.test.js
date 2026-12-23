@@ -242,3 +242,59 @@ test('values and logic distinguish a business value change from a measured time 
     assert.equal(data(flows[0],flows[1],false)[key][0].change,'Changed');
   }
 });
+
+test('JBoss task and timestamp changes leave matching decisions unmarked and highlight only BTC', () => {
+  const { originalLines, originalDiff, inlineDiff } = require('./comparison');
+  const record = (time, task, btc) => {
+    const header = '[12/17/26 13:48:' + time + ' GMT+02:00] default task-' + task;
+    return originalLines([
+      header + 'CoreBankingService FINE isBillTypeAcctTypeEnablePromo configuration Enable Promo: false',
+      header + 'CompositeNode FINE CompositeNode execute Executing Task DebitCustomerAccountTask',
+      header + 'BankChannelSOFService FINE Source Retrieve for BTC: ' + btc + ' and AccountType: SDA',
+      header + 'CoreBankingService FINE debitRequest Return Dummy Debit Based on Rule : true'
+    ].join('\n'), null, 'default task-99');
+  };
+  const rows = originalDiff(record('32:896','49  ','41037'), record('29:800','37 ','41038'));
+  assert.deepEqual(rows.filter(r => !r.metadataOnly).map(r => r.a.line), [3]);
+  const {a,b} = rows[2];
+  const parts = inlineDiff(a.text,b.text,a,b);
+  assert.deepEqual(parts.map(words => words.filter((_,j) => j%2)), [['41037'],['41038']]);
+  assert.equal(parts[0].join(''), a.text);
+  assert.equal(parts[1].join(''), b.text);
+  const added = inlineDiff('',b.text,null,b)[1];
+  assert.doesNotMatch(added.filter((_,j) => j%2).join(''), /GMT|task-37/);
+  assert.equal(added.join(''), b.text);
+});
+
+test('XML comparison maps formatted lines to interleaved sources and preserves malformed XML and blank lines', () => {
+  const { originalView } = require('./comparison');
+  const { formatLogXml } = require('./log-xml');
+  const source = { text:'before\r\nbody: <a>\r\n<k/>\r\n</a>\r\n<bad></wrong>\r\n\r\n', numbers:[1,4,5,6,10,12] };
+  const format = raw => formatLogXml(raw, null, (xml, rows) => {
+    rows.push(0,1,2);
+    return '<a>\n  <k/>\n</a>';
+  });
+  const {lines, count, skipped} = originalView(source, format);
+  assert.equal(count, 1);
+  assert.equal(skipped, 1);
+  assert.deepEqual(lines.map(l=>l.line), [1,4,4,5,6,10,12]);
+  assert.deepEqual(lines.map(l=>l.text), ['before','body: ','<a>','  <k/>','</a>','<bad></wrong>','']);
+  assert.deepEqual(originalView(source).lines.map(l=>l.line), source.numbers);
+  const noXml = { text:'Only text\n<broken>', numbers:[8,13] };
+  assert.deepEqual(originalView(noXml, format).lines, originalView(noXml).lines);
+});
+
+test('large payloads leave common data and task metadata between changed values unmarked', () => {
+  const { originalLines, inlineDiff } = require('./comparison');
+  const middle = '<Value>same</Value>'.repeat(1500);
+  const makeLine = (task, route, status) => originalLines(
+    '<Action>' + route + '</Action>' + middle + '<TaskId>' + task + '</TaskId><Status>' + status + '</Status>'
+  )[0];
+  const a = makeLine(49, 'debit', 200), b = makeLine(37, 'skip', 500);
+  const diff = inlineDiff(a.text,b.text,a,b);
+  assert.deepEqual(diff.map(tokens => tokens.filter((_,j) => j%2)), [['debit','200'],['skip','500']]);
+  assert.deepEqual(diff.map(parts=>parts.join('')), [a.text,b.text]);
+  const inserted = inlineDiff('',b.text,null,b)[1];
+  assert.equal(inserted.join(''),b.text);
+  assert.doesNotMatch(inserted.filter((_,j)=>j%2).join(''),/37/);
+});
