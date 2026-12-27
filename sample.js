@@ -74,8 +74,9 @@ function sampleSession() {
   // Build the sample source in file order so the log view and evidence
   // links refer to the same lines, just as they do for an imported file.
   const lines = [];
+  const stampAt = ms => '[12/17/26 ' + time(ms) + ' GMT' + new Date(ms).toTimeString().slice(12, 17) + '] ';
   for (const e of events.sort((a, b) => a.time - b.time)) {
-    const stamp = '[12/17/26 ' + time(e.time) + ' GMT' + new Date(e.time).toTimeString().slice(12, 17) + '] ';
+    const stamp = stampAt(e.time);
     const component = e.kind === 'config' ? e.component : e.service;
     const name = ({
       'Fraud Engine': 'FraudEngineValidationTask', FraudEngine: 'FraudEngineValidationTask',
@@ -118,7 +119,7 @@ function sampleSession() {
   const bodies = indexBodies(flows);
   // A second worker shares the trace without joining the thread-scoped request.
   const root = flows[0];
-  lines.push('[12/17/26 14:32:08:480 GMT+0200] audit-worker-2  [trace_id=' + root.traceId +
+  lines.push(stampAt(root.start + root.duration + 8) + 'audit-worker-2  [trace_id=' + root.traceId +
     ' span_id=64d1cc27d0134a1d parent_span_id=' + root.spanIds[0] + '] AuditWriter INFO AuditWriter complete Saved audit record');
   const records = [];
   lines.forEach((text, i) => {
