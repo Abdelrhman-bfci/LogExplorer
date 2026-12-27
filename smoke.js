@@ -6,10 +6,11 @@ module.exports = async function smoke() {
   const click = selector => find(selector).click();
   const assert = (ok, message) => { if (!ok) throw new Error(message); };
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const waitFor = async selector => {
-    for (let i = 0; i < 50 && !find(selector); i++) await wait(20);
-    assert(find(selector), 'Missing element ' + selector);
+  const waitUntil = async (check, message) => {
+    for (let i = 0; i < 150 && !check(); i++) await wait(20);
+    assert(check(), message);
   };
+  const waitFor = selector => waitUntil(() => find(selector), 'Missing element ' + selector);
   assert(find('#open') && typeof window.logExplorer?.openLogs === 'function' &&
     typeof window.logExplorer?.readPayload === 'function' && typeof window.logExplorer?.readLog === 'function', 'Preload API unavailable');
   assert(find('.flow[aria-pressed=true]') && find('.service-node'), 'Sample data missing');
@@ -102,7 +103,7 @@ module.exports = async function smoke() {
   click('.log-mode button:first-child');
   assert(log.getValue() === payment && log.getLine(log.getCursor().line).includes('<soap:Envelope'), 'Return to the original payload line');
   click('.log-expand');
-  await wait(70);
+  await waitUntil(() => !document.fullscreenElement && !find('.log-fullscreen'), 'Exit native full screen');
   assert(!find('.log-fullscreen') && find('.CodeMirror').CodeMirror === log, 'Exit full screen');
   const xmlTest = formatLogXml('Body: <x>\n<a>123</a><b><![CDATA[line 1\nline 2]]></b>\n</x>\nend');
   assert(xmlTest.rows.join(',') === '0,0,1,1,2,3,4' && xmlTest.text.endsWith('</x>\nend'), 'Multiline XML maps to original rows');
@@ -111,12 +112,10 @@ module.exports = async function smoke() {
   const logQuery = find('.find-bar input');
   logQuery.value = 'DebitRevRq';
   logQuery.dispatchEvent(new Event('input'));
-  await wait(160);
-  assert(find('.find-bar .muted').textContent === 'No matches', 'Search excludes other requests');
+  await waitUntil(() => find('.find-bar .muted').textContent === 'No matches', 'Search excludes other requests');
   logQuery.value = 'RiskCheckRq';
   logQuery.dispatchEvent(new Event('input'));
-  await wait(160);
-  assert(find('.log-match')?.textContent === 'RiskCheckRq', 'Find an internal call');
+  await waitUntil(() => find('.log-match')?.textContent === 'RiskCheckRq', 'Find an internal call');
   click('.jump-log');
   assert(find('.request-start')?.textContent.includes('PaymentAddRq'), 'Jump back to request');
   click('.flow:nth-child(2)');
@@ -144,8 +143,7 @@ module.exports = async function smoke() {
   const field = find('.find-bar input');
   field.value = 'StatusCode';
   field.dispatchEvent(new Event('input'));
-  await wait(160);
-  assert(find('mark.current') && document.querySelectorAll('mark').length === 2, 'Payload search');
+  await waitUntil(() => find('mark.current') && document.querySelectorAll('mark').length === 2, 'Payload search');
   click('.find-bar button:nth-last-child(2)');
   assert(find('.find-bar .muted').textContent === '2 / 2', 'Next match');
   click('.payload-tools .segments button:last-child');

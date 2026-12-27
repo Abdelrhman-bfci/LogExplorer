@@ -31,11 +31,17 @@ function logScreen(panel, onResize) {
       if (document.fullscreenElement === panel) document.exitFullscreen().catch(() => {});
     } else {
       update(true);
-      // Keep a window-filling layout if the host doesn't allow native full screen.
-      panel.requestFullscreen?.().catch(() => {});
+      // Hidden Electron windows cannot finish a native transition. Keep
+      // the window-filling layout when the document does not have focus.
+      if (document.hasFocus()) panel.requestFullscreen?.().catch(() => {});
     }
   }
-  panel.onfullscreenchange = () => update(document.fullscreenElement === panel);
+  panel.onfullscreenchange = () => {
+    if (document.fullscreenElement !== panel) update(false);
+    // A slow native transition can finish after the user has already
+    // pressed Exit. Honor the latest selection instead of reopening.
+    else if (!panel.classList.contains('log-fullscreen')) document.exitFullscreen().catch(() => {});
+  };
   toggle.classList.add('log-expand');
   return { toggle, change, get expanded() { return panel.classList.contains('log-fullscreen'); } };
 }
