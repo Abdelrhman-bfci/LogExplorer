@@ -7,6 +7,7 @@ compareDialog.addEventListener('close', () => {
 });
 
 function flowIdLabel(flow) {
+  if (flow.threadOnly) return 'Thread ID';
   return flow.scope ? groupLabels[flow.scope] : flow.id === flow.traceId ? 'Trace ID' : flow.hasAsync ? 'Async UID' : 'Request UID';
 }
 function compareBadge(flow) {

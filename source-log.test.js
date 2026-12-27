@@ -14,6 +14,103 @@ async function collect(...files) {
   return { flows: data.flows, readLog };
 }
 
+test('a worker groups calls with different request IDs and no Async UID under its first request', async () => {
+  const log = [
+    header('001') + 'Message received by Gateway:', request('Pay').replace('Async UID: root', 'Async UID: null'),
+    header('002') + 'Message sent to Wallet:', 'Request Message Business Info: Msg Code: DebitRq, Request UID: child',
+    header('003') + 'configuration Retry Limit: 2',
+    header('004') + 'Message received from Wallet:', 'Response Message Business Info: Msg Code: DebitRs, Request UID: child, Status code: 33305',
+    header('005') + 'Response sent by Gateway', response('Pay').replace('Async UID: root', 'Async UID: N/A')
+  ].join('\n');
+  const { flows, readLog } = await collect(log);
+  assert.equal(flows.length, 1);
+  const [flow] = flows;
+  assert.equal(flow.entryCode, 'PayRq');
+  assert.equal(flow.status, '200');
+  assert.equal(flow.hasAsync, false);
+  assert.deepEqual(flow.integrations.map(c => [c.request, c.duration, c.status]), [['root', 4, '200'], ['child', 2, '33305']]);
+  assert.deepEqual(flow.issues.map(i => i.code), ['DebitRs']);
+  assert.equal(flow.events[2].request, 'child');
+  assert.ok(flow.events.every(e => !e.async));
+  assert.equal(await readLog(0, 0), log);
+});
+
+test('thread-only requests pair by route, keep settings and exceptions, and stop at reuse or response', async () => {
+  const start = [header('001'), 'Request Message Business Info: Msg Code: GetCustRq',
+    header('002') + 'Message sent to Wallet:', 'Request Message Business Info: Msg Code: DebitRq',
+    header('003') + 'configuration Max Retry: 2', ''].join('\n');
+  const other = [header('004', 'task-8'), 'Request Message Business Info: Msg Code: OtherRq', ''].join('\n');
+  const end = [header('005') + 'Message received from Wallet:', 'Response Message Business Info: Msg Code: DebitRs, Status code: 200',
+    header('006') + 'diagnostic', 'example.AccountException: unavailable', ''].join('\n');
+  const next = [header('007'), 'Request Message Business Info: Msg Code: PayRq',
+    header('008'), 'Response Message Business Info: Msg Code: PayRs, Status code: 200', ''].join('\n');
+  const { flows, readLog } = await collect(start + other + end + next + header('009') + 'configuration Later: true', next);
+  assert.deepEqual(flows.map(f => f.entryCode), ['PayRq', 'PayRq', 'OtherRq', 'GetCustRq']);
+  assert.ok(flows.every(f => f.threadOnly && f.id === f.thread && !f.hasAsync));
+  assert.ok(flows.every(f => f.events.every(e => !e.request && !e.async)));
+  assert.equal(flows[0].state, 'success');
+  assert.equal(flows[0].duration, 1);
+  assert.equal(flows[2].state, 'partial');
+  const customer = flows[3];
+  assert.equal(customer.integrations[1].duration, 3);
+  assert.equal(customer.events[2].name, 'Max Retry');
+  assert.equal(customer.issues[0].code, 'AccountException');
+  assert.equal(customer.issues[0].refs[0].line, 11);
+  assert.equal(await readLog(0, 3), start + end);
+  assert.equal(await readLog(0, 0), next);
+  assert.equal(await readLog(1, 0), null);
+});
+
+test('fills missing correlation from the current invocation only and never joins conflicting Async UIDs', async () => {
+  const log = [
+    header('001'), 'Request Message Business Info: Msg Code: PayRq',
+    header('002') + 'Message sent to Wallet:', 'Request Message Business Info: Msg Code: DebitRq, Request UID: child',
+    header('003') + 'Message received from Wallet:', 'Response Message Business Info: Msg Code: DebitRs, Status code: 200',
+    header('004'), response('Pay'),
+    header('005'), request('GetCust'),
+    header('006') + 'Message sent to Switch:', 'Request Message Business Info: Msg Code: OtherRq, Request UID: unrelated, Async UID: other',
+    header('007'), 'Response Message Business Info: Msg Code: GetCustRs, Status code: 200'
+  ].join('\n');
+  const { flows } = await collect(log);
+  assert.deepEqual(flows.map(f => [f.id, f.entryCode, f.state, f.integrations.length]),
+    [['other', 'OtherRq', 'partial', 1], ['root', 'GetCustRq', 'success', 1], ['root', 'PayRq', 'success', 2]]);
+  assert.equal(flows[2].integrations[1].duration, 1);
+});
+
+test('routine diagnostics and empty exception IDs stay in raw logs without flagging a successful request', async () => {
+  const log = [
+    header('001'), request('Pay'),
+    header('002').replace('INFO', 'SEVERE') + 'FileUtility readFromFile Error when read image from file: optional.png',
+    header('003').replace('INFO', 'SEVERE') + 'LoanAcctTask execute Loan status : Success',
+    header('004') + 'ERROR is a configured message level', 'Exception UID: null', 'Exception UID: N/A', 'isError=false',
+    header('005') + 'Payload: {"level":"ERROR","Exception UID":"value"}',
+    header('006'), response('Pay')
+  ].join('\n');
+  const { flows: [flow], readLog } = await collect(log);
+  assert.equal(flow.state, 'success');
+  assert.deepEqual(flow.issues, []);
+  assert.equal(await readLog(0, 0), log);
+});
+
+test('genuine logger failures and stack traces still link to their own source lines on a successful response', async () => {
+  const severe = ms => header(ms).replace('INFO', 'SEVERE');
+  const log = [
+    header('001'), request('Pay'),
+    severe('002') + 'Request failed',
+    severe('003') + 'HTTP status: 503',
+    severe('004') + 'java.net.SocketTimeoutException: read timeout',
+    header('005').replace('INFO', 'ERROR') + 'Unavailable',
+    header('006') + 'details', 'java.lang.IllegalStateException: rejected', '  at example.run(App.java:18)',
+    header('007'), response('Pay')
+  ].join('\n');
+  const { flows: [flow] } = await collect(log);
+  assert.equal(flow.state, 'error');
+  assert.deepEqual(flow.issues.map(i => [i.code, i.refs[0].line]), [
+    ['SEVERE', 3], ['SEVERE', 4], ['SocketTimeoutException', 5], ['ERROR', 6], ['IllegalStateException', 8]
+  ]);
+  assert.equal(flow.issues.at(-1).site, 'App.java:18');
+});
+
 test('a second inbound invocation on the same thread and same UID has separate calls, issues, settings and logs', async () => {
   const customer = [
     header('001') + 'Message received by Gateway:', request('GetCust'),

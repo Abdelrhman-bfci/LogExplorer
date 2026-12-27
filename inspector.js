@@ -48,6 +48,7 @@ function traceFields(e) {
 }
 function linkDescription(e) {
   if (!e.request && !e.async && e.traceId) return 'Logged trace context';
+  if (!e.request && !e.async && e.thread) return 'Inferred from same thread';
   return e.inferred ? 'Inferred from same thread' : 'Explicit UID';
 }
 function eventDetails(e) {
@@ -251,7 +252,7 @@ function inspectEvent(flow, initial) {
 }
 function inspectCall(flow, call) {
   const content = openDrawer(call.service, display(call.caller) + ' → ' + display(call.service), serviceStyle(call.service)[0]);
-  const issues = flow.issues.filter(i => i.request && i.request === call.request && (!i.spanId || i.spanId === call.messages[0].spanId));
+  const issues = flow.issues.filter(i => issueBelongsToCall(i, call));
   const evidence = call.messages.flatMap(m => m.refs.map(r => r.source + ':' + (r.routeLine || r.line))).join(', ');
   if (call.caller === 'Gateway') content.append(clientDetails(call));
   const status = call.caller === 'Gateway' ? [] : [['Business status', statusCode(call.status)], ['Status message', call.statusMessage]];

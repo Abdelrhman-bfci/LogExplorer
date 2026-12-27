@@ -339,6 +339,7 @@ function createLogView(session) {
       const ranges = current?.logRanges.find(item => item.source === file)?.ranges || [];
       numbers = sourceLineNumbers(ranges);
       const eventLines = new Set();
+      const issueLines = new Set((current?.issues || []).flatMap(e => e.refs.filter(r => r.source === file).map(r => r.line)));
       let first;
       for (const event of current?.events || []) {
         const ref = event.refs.find(r => r.source === file);
@@ -363,8 +364,8 @@ function createLogView(session) {
         row.dataset.line = line;
         if (eventLines.has(line)) row.classList.add('request-line');
         if (sourceRow(index) === focusRow) row.classList.add('request-start');
-        if (/^\s*(Request|Response) Message Business Info:/i.test(handle.text)) row.classList.add('log-message');
-        else if (/\b(?:SEVERE|ERROR|FATAL)\b/.test(handle.text.slice(0, 160))) row.classList.add('log-error');
+        if (issueLines.has(line)) row.classList.add('log-error');
+        else if (/^\s*(Request|Response) Message Business Info:/i.test(handle.text)) row.classList.add('log-message');
       });
       const total = text ? editor.lineCount() : 0;
       count.textContent = total.toLocaleString() + (total === 1 ? ' line' : ' lines');

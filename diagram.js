@@ -1,7 +1,13 @@
 'use strict';
 
+function issueBelongsToCall(issue, call) {
+  if (issue.kind === 'response') return call.messages.some(m => m.kind === 'response' && refs(m) === refs(issue));
+  if (!issue.request) return issue.refs.some(ref => ref.requestLine && call.messages.some(m =>
+    m.kind === 'request' && m.refs.some(r => r.source === ref.source && r.line === ref.requestLine)));
+  return issue.request && issue.request === call.request && (!issue.spanId || issue.spanId === call.messages[0].spanId);
+}
 function stepState(flow, call) {
-  if (flow.issues.some(i => i.request && i.request === call.request && (!i.spanId || i.spanId === call.messages[0].spanId))) return 'error';
+  if (flow.issues.some(i => issueBelongsToCall(i, call))) return 'error';
   return call.complete ? 'success' : 'partial';
 }
 function serviceStyle(name) {

@@ -2,13 +2,17 @@
 
 const bodyReader = typeof module !== 'undefined' ? require('./payloads') : { captureBody, bodyIdentity };
 const traceReader = typeof module !== 'undefined' ? require('./telemetry') : telemetry;
-const jboss = /^\[(\d{1,2})\/(\d{1,2})\/(\d{2,4}) (\d{1,2}):(\d\d):(\d\d)[:.](\d{3}) ([^\]]+)\]\s+(.+?)(?:\s{2,}|\s(?=\S+\s+[1-9IEWAF]\s)|$)/;
+const jboss = /^\[(\d{1,2})\/(\d{1,2})\/(\d{2,4}) (\d{1,2}):(\d\d):(\d\d)[:.](\d{3}) ([^\]]+)\]\s+(.+?)(?:\s{2,}|\s(?=\S+\s+(?:[1-9IEWAF]|FINE(?:R|ST)?|INFO|DEBUG|TRACE|WARN(?:ING)?|SEVERE|ERROR|FATAL)\b)|$)/;
 const mcc = /^(\d\d?)-([A-Za-z]{3})-(\d{4}) (\d\d):(\d\d):(\d\d)\.(\d{3}) (\w+)\s+\[([^\]]+)\]\s+([\w-]+)/;
 const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const business = /\b(Request|Response) Message Business Info:.*?\bMsg Code:\s*([\w.-]{1,96})/i;
 // A JBoss marker may share its line with the logging class and method.
 const direction = /(?:^|\s(?:INFO|FINE|DEBUG|TRACE|WARN)\s+(?:[\w.$]+\s+[\w$]+(?:\(\))?\s+)?)(?:Message|Response|Request) (received by|sent by|sent to|received from) ([a-z][a-z0-9 ._-]{0,95})[.:\s]*$/i;
-const exception = /^(?:Caused by:\s*|Suppressed:\s*)?(?:[\w$]+\.)*([\w$]{1,100}(?:Exception|Error|Fault))\b/;
+const exception = /^(?:Caused by:\s*|Suppressed:\s*)?(?:[\w$]+\.)*([A-Z][\w$]{0,99}(?:Exception|Error|Fault))(?=:|\s*$)/;
+const failureLevel = /^(?:(?!INFO\b|DEBUG\b|TRACE\b|WARN(?:ING)?\b|FINE(?:R|ST)?\b)\[?[\w.$-]+\]?\s+)?(SEVERE|ERROR|FATAL|E)\b/;
+// Several EJB components log routine status and optional image lookups at
+// SEVERE. Keep those records in the raw log without creating an exception.
+const failureText = /\b(?:failed|failure|timed out|timeout occurred|connection refused|unhandled exception|unable to|could not connect|rolled back)\b(?!\s*[:=]\s*(?:false|0|none|null)\b)/i;
 
 const contextFields = [
   [/Source Retrieve for BTC:\s*([A-Za-z0-9_.-]+)/i, 'BTC (source retrieval)'],
@@ -178,7 +182,7 @@ function logHeader(text, previous) {
   const header = text[0] === '[' && jboss.exec(text);
   if (header) {
     const message = text.slice(header[0].length).trim();
-    const level = /\s(SEVERE|ERROR|FATAL|E)\s/.exec(message.slice(0, 150))?.[1];
+    const level = failureLevel.exec(message)?.[1];
     return { time: timestamp(...header.slice(1, 9)), thread: header[9].trim(), level, message, trace: metadata?.ids };
   }
   const component = /^\d\d?-/.test(text) && mcc.exec(text);
@@ -199,7 +203,7 @@ function logHeader(text, previous) {
     }
     const ms = Date.parse(iso[1].replace(',', '.'));
     const thread = /\[([^\]]+)\]/.exec(iso[2])?.[1]?.trim();
-    const level = /\b(ERROR|FATAL|SEVERE)\b/.exec(iso[2])?.[1];
+    const level = failureLevel.exec(iso[2])?.[1];
     return { time: Number.isFinite(ms) ? ms : null, thread, level, message: iso[2].trim(), trace: metadata?.ids };
   }
   const [, day, month, year, h, m, s, ms, level, thread, id] = component;
@@ -235,16 +239,19 @@ function createParser(output, stats, onRecord) {
 
   function track(event) {
     const { thread } = record;
-    if (!thread || !event.request) return;
+    if (!thread) return;
     let stack = active.get(thread) || [];
     if (event.kind === 'request') {
       if (event.caller === 'Client' || event.caller === 'MCC') stack = [];
       stack.push(event);
       active.set(thread, stack.slice(-16));
     } else {
-      const index = stack.findLastIndex(item => item.request === event.request);
+      const index = stack.findLastIndex(item => sameTrace(item) && (item.request && event.request
+        ? item.request === event.request
+        : item.caller === event.caller && item.service === event.service &&
+          item.code.replace(/Rq$/i, '') === event.code.replace(/Rs$/i, '')));
       if (index >= 0) stack.splice(index);
-      if (!stack.length || event.caller === 'Client') active.delete(thread);
+      if (!stack.length || event.caller === 'Client' || event.caller === 'MCC') active.delete(thread);
     }
   }
 
@@ -274,7 +281,7 @@ function createParser(output, stats, onRecord) {
     const { request, async } = current || {};
     const link = { time, line, thread, request, async, inferred };
     function setting(fields) {
-      if (!request && !async && !record.trace?.traceId) {
+      if (!request && !async && !record.trace?.traceId && !(thread && current)) {
         stats.unlinkedConfig = (stats.unlinkedConfig || 0) + 1;
         return;
       }
@@ -293,7 +300,7 @@ function createParser(output, stats, onRecord) {
       setting({ category: 'Observed context', name, value: match[1] });
     }
     const skip = /\bWill Skip (DebitAddRq) as enforced by Dummy Debit Rule\b/i.exec(text);
-    if (skip && (request || async)) emit({ kind: 'decision', ...link, name: skip[1], value: 'Skipped by Dummy Debit Rule' });
+    if (skip && (request || async || (thread && current))) emit({ kind: 'decision', ...link, name: skip[1], value: 'Skipped by Dummy Debit Rule' });
   }
 
   function finishBody() {
@@ -339,30 +346,31 @@ function createParser(output, stats, onRecord) {
     onRecord?.(record.line, record.thread, record);
     finishBody();
     const { message, time, thread, ids, causes, level, mccId } = record;
-    if (message && (message.request || message.async || record.trace?.traceId)) {
+    if (message && (thread || message.request || message.async || record.trace?.traceId)) {
       message.time = time;
       message.thread = thread;
       emit(message);
       track(message);
     }
     for (const setting of record.settings || []) emit(setting);
-    if (!causes.length && !record.fault && !level) return;
-    const current = active.get(thread)?.at(-1);
-    const recent = current && sameTrace(current) && time >= current.time && time - current.time <= 60000;
+    if (!causes.length && !record.fault && !record.site && !/^[45]\d\d$/.test(record.http) &&
+        (!level || (level === 'SEVERE' && !record.failure))) return;
+    const current = activeRequest();
     const explicit = ids.request || message?.request || mccId;
-    const inferred = !explicit && !ids.async && recent;
+    const inferred = !explicit && !ids.async && current;
     const request = explicit || (inferred ? current.request : null);
     const async = ids.async || message?.async || (inferred ? current.async : null);
-    if (!request && !async && !record.trace?.traceId) {
+    if (!request && !async && !record.trace?.traceId && !inferred && !(thread && message)) {
       stats.unlinked++;
       return;
     }
     emit({
       kind: 'exception', time, line: record.faultLine || record.exceptionIdLine || record.line,
       request, async, inferred: Boolean(inferred), thread,
-      code: causes[0] || record.fault || level, causes: causes.slice(1),
+      code: causes[0] || record.fault || level || 'HTTP ' + record.http, causes: causes.slice(1),
       site: record.site, http: record.http, exceptionId: record.exceptionId,
-      service: recent && current.request === request ? current.service : null
+      requestLine: inferred && !request ? current.line : undefined,
+      service: current && current.request === request ? current.service : null
     });
   }
 
@@ -447,20 +455,21 @@ function createParser(output, stats, onRecord) {
       lastRoute = null;
       return;
     }
-    if (text.includes('<') || text.startsWith('at ') && !record?.causes.length) return;
-    const cause = exception.exec(text);
-    const fault = /Exception UID:\s*([\w-]+)/i.exec(text);
+    if (text.includes('<')) return;
+    const cause = exception.exec(text) || (record?.level && /\b([A-Z][\w$]{0,99}(?:Exception|Error|Fault))(?=:|\s*$)/.exec(text));
+    const fault = uid(/\bException UID:\s*([^\s,]+)/i.exec(text)?.[1]);
     if (!record && (cause || fault)) record = newRecord(line, null, null);
     if (!record) return;
     if (fault) {
       record.fault = 'Exception';
-      record.exceptionId = uid(fault[1]);
+      record.exceptionId = fault;
       record.exceptionIdLine = line;
     }
     if (cause) {
       record.faultLine ||= line;
       if (record.causes.length < 10) record.causes.push(cause[1]);
     }
+    if (record.level === 'SEVERE' && failureText.test(text)) record.failure = true;
     if (record.fault || record.level || record.causes.length || /^Business Info:/.test(text)) {
       readIds(text, record.ids);
       record.http ||= /HTTP (?:error code|status)\s*:\s*(\d{3})/i.exec(text)?.[1];

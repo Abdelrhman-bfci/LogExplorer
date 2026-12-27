@@ -148,11 +148,13 @@ function renderList() {
     const el = pressed(button('', () => choose(start + i), 'flow'), selected === f);
     const status = box('state-icon ' + f.state, icon(stateIcons[f.state], 18));
     status.title = stateNames[f.state];
-    const name = box('flow-name', make('strong', f.code));
+    const code = f.entryCode || f.code;
+    const name = box('flow-name', make('strong', code));
     if (bookmarks.has(f)) name.append(icon('Bookmark', 13));
-    const sub = box('flow-sub mono', make('span', time(f.start)), make('span', '·'), make('span', f.id.slice(0, 8) + (f.id.length > 8 ? '…' : '')));
+    const identifier = !f.scope && !f.hasAsync && f.thread ? f.thread : f.id.slice(0, 8) + (f.id.length > 8 ? '…' : '');
+    const sub = box('flow-sub mono', make('span', time(f.start)), make('span', '·'), make('span', identifier));
     el.append(status, box('flow-text', name, sub), make('span', duration(f.duration), 'flow-time'));
-    el.title = [f.code, f.id, stateNames[f.state], f.status, threadLabel(f), f.traceId, dateTime(f.start)].filter(Boolean).join(' · ');
+    el.title = [code, !f.threadOnly && f.id, stateNames[f.state], f.status, threadLabel(f), f.traceId, dateTime(f.start)].filter(Boolean).join(' · ');
     el.setAttribute('aria-label', el.title);
     list.append(el);
   });

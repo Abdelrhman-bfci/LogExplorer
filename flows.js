@@ -112,6 +112,32 @@ function groupEvents(events) {
   return flows.sort((a, b) => b.start - a.start);
 }
 
+// Events here belong to one worker and trace partition. Walk each file in
+// record order, before sorting or merging, since workers and IDs are reused.
+function threadInvocations(events) {
+  const active = new Map(), owners = new Map();
+  for (const event of events) {
+    if (!event.thread) continue;
+    const inbound = event.caller === 'Client' || event.caller === 'MCC';
+    let scope = active.get(event.source);
+    if (event.kind === 'request' && (inbound || !scope)) {
+      scope = { first: event, async: event.async, requests: new Set() };
+      active.set(event.source, scope);
+    }
+    if (!scope) continue;
+    const closing = event.kind === 'response' && (inbound || scope.first.caller === 'Gateway');
+    if (scope.async && event.async && scope.async !== event.async) continue;
+    if (closing && event.request && scope.first.request && event.request !== scope.first.request) continue;
+    if (closing) active.delete(event.source);
+    if (event.kind === 'request' || event.kind === 'response') {
+      scope.async ||= event.async;
+      if (event.request) scope.requests.add(event.request);
+    }
+    owners.set(event, scope);
+  }
+  return owners;
+}
+
 function groupThread(events) {
   const supplemental = e => ['config', 'decision', 'payload'].includes(e.kind);
   const known = new Set();
@@ -126,17 +152,26 @@ function groupThread(events) {
     else if (links.get(event.request) !== event.async) links.set(event.request, null);
   }
   const plain = new Set(events.filter(e => !supplemental(e) && e.request && !e.async).map(e => e.request));
+  const owners = threadInvocations(events);
   const groups = new Map();
   for (const event of events) {
     const { request, async } = event;
-    if (!event.traceId && supplemental(event) && (async ? !known.has(async) : (!request || (links.has(request) ? !links.get(request) : !plain.has(request))))) continue;
-    const id = async || (known.has(request) ? request : links.get(request)) || request || event.traceId;
-    if (!id) continue;
-    if (!groups.has(id)) groups.set(id, []);
-    groups.get(id).push(event);
+    const scope = owners.get(event);
+    const local = scope && (!request || scope.requests.has(request));
+    const alias = known.has(request) ? request : links.get(request);
+    const linked = async ? known.has(async) : (links.has(request) ? links.get(request) : plain.has(request));
+    if (!event.traceId && supplemental(event) && !linked && !(local && !async)) continue;
+    // Never manufacture UIDs. A scope object keeps ID-less invocations
+    // separate even when two files have identical timestamps and workers.
+    const key = async || (local && (scope.async || scope.first.request || scope.first.traceId || scope)) ||
+      alias || request || event.traceId || event.thread;
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(event);
   }
   const flows = [];
-  for (const [id, items] of groups) {
+  for (const [key, items] of groups) {
+    const id = typeof key === 'string' ? key : key.first.thread;
     // Collapse copies before splitting. Each new inbound invocation starts its
     // own flow, even when the previous request never logged a response.
     const ordered = mergeCopies(items).sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity));
@@ -159,10 +194,11 @@ function mergeCopies(items) {
   const seen = new Map();
   const unique = [];
   for (const item of items) {
-    const { source, line, routeLine, urlLine, payload, ...event } = item;
+    const { source, line, routeLine, urlLine, requestLine, payload, ...event } = item;
     const ref = { source, line };
     if (routeLine) ref.routeLine = routeLine;
     if (urlLine) ref.urlLine = urlLine;
+    if (requestLine) ref.requestLine = requestLine;
     if (payload) ref.payloadLine = payload.line;
     const key = JSON.stringify(event);
     if (routeLine) event.routeLine = routeLine;
@@ -187,7 +223,7 @@ function mergeCopies(items) {
 function summarize(id, events, traceView = false) {
   const hasAsync = events.some(e => e.async === id && !['config', 'decision', 'payload'].includes(e.kind));
   const calls = new Map();
-  const openSpans = new Map();
+  const openCalls = new Map();
   const requestSpans = new Map();
   if (traceView) {
     for (const e of events) {
@@ -209,16 +245,23 @@ function summarize(id, events, traceView = false) {
     let key = event.request || event;
     if (requestSpans.get(event.request)?.size > 1) {
       key = JSON.stringify([event.spanId, event.request]);
-    } else if (!event.request && event.spanId) {
-      const identity = JSON.stringify([event.spanId, event.caller, event.code?.replace(/R[qs]$/i, '')]);
-      if (event.kind === 'request') openSpans.set(identity, event);
-      else {
-        key = openSpans.get(identity) || event;
-        openSpans.delete(identity);
-      }
+    }
+    // If either side lacks a Request UID, match only the same operation
+    // and route on this worker (or the same span in the cross-thread view).
+    const identity = JSON.stringify([(traceView && event.spanId) || event.thread, event.caller, event.service,
+      event.code?.replace(/R[qs]$/i, '')]);
+    const pending = openCalls.get(identity) || [];
+    if (event.kind === 'request') {
+      pending.push({ key, request: event.request });
+      openCalls.set(identity, pending);
+    } else {
+      let index = pending.findLastIndex(item => item.key === key);
+      if (index < 0) index = pending.findLastIndex(item => !event.request || !item.request);
+      if (index >= 0) key = pending.splice(index, 1)[0].key;
     }
     if (!calls.has(key)) calls.set(key, { request: event.request, messages: [] });
     const call = calls.get(key);
+    if (event.request) call.request ||= event.request;
     call.messages.push(event);
     if (event.kind === 'response' && event.status && event.status !== '200') issues.push(event);
   }
@@ -247,7 +290,8 @@ function summarize(id, events, traceView = false) {
   for (const issue of issues) {
     issue.service ||= calls.get(issue.request)?.service || 'Unknown';
   }
-  const root = integrations.find(call => call.request === id)
+  const root = integrations.find(call => call.caller === 'Client' || call.caller === 'MCC')
+    || integrations.find(call => call.request === id)
     || integrations.find(call => call.service === 'Gateway') || integrations[0];
   const main = root?.messages.findLast(event => event.kind === 'response') || root?.messages[0];
   const start = events[0].time;
@@ -258,6 +302,8 @@ function summarize(id, events, traceView = false) {
   const spanIds = [...new Set(events.map(e => e.spanId).filter(Boolean))];
   return {
     ...(traceId ? { traceId } : {}), ...(spanIds.length ? { spanIds } : {}),
+    entryCode: events.find(e => e.kind === 'request' && e.code)?.code,
+    threadOnly: !traceView && !hasAsync && id === events[0].thread && !events[0].request,
     id, hasAsync, thread: events[0].thread || null, start, duration: start != null && end > start ? end - start : root?.duration ?? null,
     code: main?.code || (issues.length ? 'Exception' : 'Configuration'), status: root?.status, state,
     events, issues, integrations

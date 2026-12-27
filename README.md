@@ -15,11 +15,13 @@ Electron may download its binary on first launch. The first view uses synthetic 
 
 ## Build for Windows x64
 
+For a setup EXE, open **Actions → Windows installer → Run workflow** on GitHub and select the branch. The workflow packages the app on Windows, silently installs it, runs the packaged smoke test and checks removal. Download **Flowline-Windows-x64** from the completed run and extract the installer. This manual build leaves GitHub releases unchanged.
+
 With Node.js 22.13.0 or later and npm installed, open **Command Prompt** in the folder containing `package.json` and run both commands.
 
 ```cmd
 npm ci
-npx --yes @electron/packager@20.3.1 . Flowline --platform=win32 --arch=x64 --out=dist-electron --overwrite --asar.unpackDir="**/sdk-win32-x64" --ignore="[.]log$|^/[.]temp|^/[.]env|[.]test[.]js$|^/smoke-(fixes|history|compare)[.]js$"
+npx --yes @electron/packager@20.3.1 . Flowline --platform=win32 --arch=x64 --out=dist-electron --overwrite --asar.unpackDir="**/sdk-win32-x64" --ignore="[.]log$|^/[.]|^/build|[.]test[.]js$|^/smoke-(fixes|history|compare)[.]js$"
 ```
 
 The first build downloads Electron for Windows. The command excludes `.log` files and replaces any previous build in `dist-electron\Flowline-win32-x64`.
@@ -48,6 +50,7 @@ To share the app, zip the entire `Flowline-win32-x64` folder. Extract it on the 
 
 ## Investigate a flow
 
+- The sidebar shows the first request message code when available. For flows without an Async UID it displays the worker name. The detail header keeps the response code and status when a response was logged.
 - Search by thread, UID, message code, service, status code or message, client URL, exception ID, sender or receiver. Combine words to narrow results. Filter by state, sort by duration or bookmark flows for the current session.
 - Turn on **Raw log** beside the UID copy button to see the selected request's original lines on its thread. Source line numbers skip over other workers. Select another flow to load its log, or choose **Request** to jump to the first request message. Search and **Copy log** apply to the displayed request and source. If the request occurs in multiple files, use the source selector to switch between them. Turn the switch off to return to your previous tab.
 - Select a service on the graph for call evidence, linked issues and messages. Expand the diagram for large flows. The timeline shows call intervals and identifies the longest measured downstream call.
@@ -157,9 +160,11 @@ Only supported source extensions are included, such as Java, Kotlin, Groovy, Jav
 ## Interpretation and privacy
 
 - Flowline resolves request and async IDs within each logged thread. Each new inbound Client or MCC request starts a separate flow even when the worker and UID are reused. Calls on a different worker stay separate. UID links show the message code, start time and thread for each matching invocation. Each call uses the first request and last response for timing. Times are displayed in the computer's local timezone.
+- When an Async UID is missing, the active request on that worker in the same file provides context for internal calls. The incoming response or next incoming request ends that context. When a Request UID is also missing, Flowline pairs messages by operation and route within that context. The thread name is available to copy when there is no recorded ID.
 - Arrows represent observed caller and service pairs. The branches are ordered by first observation. They do not establish causality or concurrency. The Source of Fund alias is used for Wallet and Wallet Connector-style peers only.
 - Flow details reads the selected source in file order. Consecutive records from one logger share a step, with separate steps for named tasks, decisions and process creation. Later visits to a class appear again. Times are offsets from the first record. Logger names may be abbreviated. Calls and values absent from the log cannot be reconstructed. Use the source selector to inspect another file containing the same request.
 - A status is the logged business StatusCode, which may differ from an HTTP status. A non-200 response or a linked exception flags an error. Missing requests, responses or statuses leave a call partial. A complete trace can still omit failures.
+- A `SEVERE` record needs supporting evidence such as an exception, a stack frame, an HTTP failure or explicit failure wording to count as an issue. Routine status messages and optional image lookups remain visible in **Raw log**. Explicit error and fatal log levels still count as issues.
 - Payloads can be inline, multiline or in separate records. For separate records, Flowline requires the same file, thread and request UID within 10 seconds, checks available message codes, directions and async IDs, and prefers the SOAP envelope over a duplicate unwrapped body. Conflicting matches are left unavailable. Only recognized log structures are supported.
 - A FraudEngine JSON request without IDs can appear separately as inferred from a recent active request on its thread. It does not create a confirmed integration. Responses on another worker without a correlation ID are left unpaired.
 - Configuration recognizes flat key-value lists and multiline maps within a log record, connector timeouts, retry limits, URL resolution, feature flags, amount limits, fee tiers and selected business rules. Logged `null` values can appear as written. **Observed context** groups selected BTC, account type, bank SOF, channel and velocity fields separately. Explicit IDs take priority. Same-thread inferences require an active request within 60 seconds. A subsequent call only shows sequence. Unrecognized or unlinked settings remain unknown.

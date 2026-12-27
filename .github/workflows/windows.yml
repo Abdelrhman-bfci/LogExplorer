@@ -1,0 +1,58 @@
+name: Windows installer
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*.js
+            /*.css
+            /index.html
+            /package*.json
+            /README.md
+            /build/
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Package Windows x64
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npx --yes @electron/packager@20.3.1 . Flowline --platform=win32 --arch=x64 --out=dist-electron --asar.unpackDir="**/sdk-win32-x64" --ignore="[.]log$|^/[.]|^/build|[.]test[.]js$|^/smoke-(fixes|history|compare)[.]js$"
+      - name: Build setup
+        run: |
+          if (!(Get-Command makensis -ErrorAction SilentlyContinue)) {
+            $nsis = "${env:ProgramFiles(x86)}\NSIS"
+            if (!(Test-Path "$nsis\makensis.exe")) { choco install nsis --yes --no-progress }
+            $env:PATH += ";$nsis"
+          }
+          node build/installer.js
+      - name: Install, test Flowline and uninstall
+        run: |
+          function Invoke-Checked([string]$file, [string]$arguments) {
+            $process = Start-Process -FilePath $file -ArgumentList $arguments -PassThru -Wait
+            if ($process.ExitCode -ne 0) { throw "$file exited with $($process.ExitCode)" }
+          }
+          $setup = Get-Item dist-electron\Flowline-Setup-*.exe
+          Get-FileHash $setup.FullName | Format-List
+          Invoke-Checked $setup.FullName '/S'
+          $folder = "$env:LOCALAPPDATA\Programs\Flowline"
+          Invoke-Checked "$folder\Flowline.exe" '--smoke-test'
+          Invoke-Checked "$folder\Uninstall.exe" '/S'
+          if (Test-Path "$folder\Flowline.exe") { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Flowline-Windows-x64
+          path: dist-electron/Flowline-Setup-*.exe
+          compression-level: 0
+          if-no-files-found: error

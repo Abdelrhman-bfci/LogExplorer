@@ -13,6 +13,9 @@ module.exports = async function smoke() {
   assert(find('#open') && typeof window.logExplorer?.openLogs === 'function' &&
     typeof window.logExplorer?.readPayload === 'function' && typeof window.logExplorer?.readLog === 'function', 'Preload API unavailable');
   assert(find('.flow[aria-pressed=true]') && find('.service-node'), 'Sample data missing');
+  const selectedRow = find('.flow[aria-pressed=true]');
+  assert(selectedRow.querySelector('.flow-name').textContent === 'PaymentAddRq' &&
+    selectedRow.getAttribute('aria-label').startsWith('PaymentAddRq') && selected.code === 'PaymentAddRs', 'First request in sidebar');
   // Cross-thread trace and span navigation share the same underlying log.
   const base = selected;
   const trace = session.traces.find(t => t.traceId === base.traceId);
