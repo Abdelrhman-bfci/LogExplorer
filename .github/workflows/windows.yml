@@ -29,6 +29,8 @@ jobs:
           npm ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npx --yes @electron/packager@20.3.1 . Flowline --platform=win32 --arch=x64 --out=dist-electron --asar.unpackDir="**/sdk-win32-x64" --ignore="[.]log$|^/[.]|^/build|[.]test[.]js$|^/smoke-(fixes|history|compare)[.]js$"
+      - name: Test packaged app
+        run: ./build/smoke.ps1 ./dist-electron/Flowline-win32-x64/Flowline.exe
       - name: Build setup
         run: |
           if (!(Get-Command makensis -ErrorAction SilentlyContinue)) {
@@ -47,7 +49,7 @@ jobs:
           Get-FileHash $setup.FullName | Format-List
           Invoke-Checked $setup.FullName '/S'
           $folder = "$env:LOCALAPPDATA\Programs\Flowline"
-          Invoke-Checked "$folder\Flowline.exe" '--smoke-test'
+          ./build/smoke.ps1 "$folder\Flowline.exe"
           Invoke-Checked "$folder\Uninstall.exe" '/S'
           if (Test-Path "$folder\Flowline.exe") { throw 'Uninstall failed' }
       - uses: actions/upload-artifact@v4

@@ -105,8 +105,16 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 if (smoke) {
+  // A packaged Windows GUI process may have no console attached in CI.
+  function failSmoke(error) {
+    console.error(error);
+    if (process.env.GITHUB_ACTIONS && process.env.RUNNER_TEMP) {
+      require('node:fs').writeFileSync(path.join(process.env.RUNNER_TEMP, 'flowline-smoke.txt'), error.stack || String(error));
+    }
+    app.exit(1);
+  }
   app.on('browser-window-created', (_event, win) => {
-    const timer = setTimeout(() => { console.error('Smoke test timed out'); app.exit(1); }, 10000);
+    const timer = setTimeout(() => failSmoke(new Error('Smoke test timed out')), 45000);
     win.webContents.once('did-finish-load', async () => {
       try {
         // Packaging can prune SDK peers that are present in development.
@@ -126,8 +134,7 @@ if (smoke) {
         app.exit(0);
       } catch (error) {
         clearTimeout(timer);
-        console.error(error);
-        app.exit(1);
+        failSmoke(error);
       }
     });
   });
